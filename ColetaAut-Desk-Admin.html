@@ -11882,8 +11882,8 @@ function _caInjetarMenuBtn(){
     .catch(function(e){ console.log('SW:', e.message); });
 })();
 
-var _caFP = 'f17e1084aaaf';
-var _caBuild = '20261127200000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caFP = '728506c50dae';
+var _caBuild = '20261127220000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -15021,22 +15021,22 @@ var CK = 'fsj_hist_coletas';
    está habilitada na aba do item). SÓ o campo "preco" é preenchido: nome,
    quantidade, unidade, tipo, fornecedor, obs e todos os outros campos do
    registro ficam idênticos. Item que já tem preço nunca é alterado. */
-function _precoApresParaItemColeta(it){
+function _precoApresParaItemColeta(it, dataIso){
   var nome = String(it.nome||'').trim().toLowerCase();
   var unid = String(it.unid||'').trim().toLowerCase();
   if(!nome) return null;
   var prod = (_cadDados.produtos||[]).find(function(p){ return !p._excluido && (p.nome||'').trim().toLowerCase()===nome; });
   if(!prod) return null;
-  var vig = _apresVigentes(prod).filter(function(a){ return (a.unid||'').trim().toLowerCase()===unid && Number(a.preco)>0; });
+  var vig = _apresVigentes(prod).filter(function(a){ return (a.unid||'').trim().toLowerCase()===unid && _precoApresNaData(a, dataIso) != null; });
   if(!vig.length) return null;
   var daAba = vig.find(function(a){ return _apresHabilitadaNaAba(prod, a, it.setor); });
-  return Number((daAba||vig[0]).preco);
+  return _precoApresNaData(daAba||vig[0], dataIso);
 }
-function _itensComPrecoApres(itens){
+function _itensComPrecoApres(itens, dataIso){
   var n = 0;
   var out = (itens||[]).map(function(it){
     if(!it || it.tipo==='Inventario' || Number(it.preco)>0) return it;
-    var p = _precoApresParaItemColeta(it);
+    var p = _precoApresParaItemColeta(it, dataIso);
     if(p==null) return it;
     n++;
     return Object.assign({}, it, {preco:p});
@@ -15051,7 +15051,7 @@ function _backfillPrecosColetas(){
   var hist = _carregarHistColetaRaw(), total = 0;
   hist.forEach(function(r, i){
     if(!r || r._excluido || r.origem==='compra' || r.origem==='inventario' || r.origem==='lote') return;
-    var res = _itensComPrecoApres(r.itens);
+    var res = _itensComPrecoApres(r.itens, r.data);
     if(!res.n) return;
     hist[i] = Object.assign({}, r, {itens:res.itens, _editadoEm: Math.max(Date.now(), (r._editadoEm||0)+1)});
     total += res.n;
@@ -15066,7 +15066,7 @@ function _backfillPrecosColetas(){
 }
 
 function _salvarColeta(reg){
-  if(reg && reg.origem!=='inventario' && reg.origem!=='compra'){ try{ reg = Object.assign({}, reg, {itens:_itensComPrecoApres(reg.itens).itens}); }catch(e){} }
+  if(reg && reg.origem!=='inventario' && reg.origem!=='compra'){ try{ reg = Object.assign({}, reg, {itens:_itensComPrecoApres(reg.itens, reg.data).itens}); }catch(e){} }
   var hist = _carregarHistColetaRaw();
   hist.unshift(reg);
   if(hist.length > 500) hist = hist.slice(0,500);
@@ -18237,7 +18237,7 @@ async function _aprovarColeta(idx){
     return c;
   });
   // Preço vem da Apresentação (o Coletor não vê preço) — só o campo preço muda
-  novo.itens = _itensComPrecoApres(novo.itens).itens;
+  novo.itens = _itensComPrecoApres((novo.itens||[]).map(function(it){ var c = Object.assign({}, it); delete c.preco; return c; }), novo.data).itens;
   // Numera aqui, na aprovação — é o único ponto que grava no histórico
   // oficial, então evita duas coletas pendentes (de aparelhos diferentes)
   // ganharem o mesmo MOV-XXXX.
@@ -22742,7 +22742,7 @@ function _cadRenderAba(aba){
       ? '<div style="grid-column:1/-1;background:#fbf4e2;border:1px solid #ecdcae;color:#8a6d1f;border-radius:8px;padding:8px 12px;font-size:12px;margin-bottom:8px">ℹ️ <strong>'+semAut+'</strong> apresentação(ões) sem nenhuma aba marcada — ficam só no cadastro e não aparecem nas listas das abas.</div>'
       : '';
     _cadPaginar('precos', linhas.map(function(l){
-      var det = l.unid+(l.fornecedor?' · '+l.fornecedor:'');
+      var det = l.unid+(l.fornecedor?' · '+l.fornecedor:'')+' · '+(Number(l.preco)>0 ? 'R$ '+_fmt(l.preco) : 'sem preço');
       var linhaAbas = l.abas.length
         ? '<div class="cad-item-det" style="color:#1a6b2a">Abas autorizadas: '+_escH(l.abas.join(', '))+'</div>'
         : '<div class="cad-item-det" style="color:#8a6d1f">Nenhuma aba — fica só no cadastro, não aparece nas listas das abas.</div>';
@@ -22970,17 +22970,18 @@ function _cadMostrarForm(aba, dados){
       + (_cadDados.produtos||[]).filter(function(p){ return !p._excluido; })
         .sort(function(a,b){ return (a.nome||'').localeCompare(b.nome||'','pt-BR'); })
         .map(function(p){
-          return '<option value="'+_escH(p.id)+'"'+(d._prodId===p.id?' selected':'')+'>'+_escH(p.nome)+'</option>';
+          var fp = _cadTpFornecedorDe(p);
+          return '<option value="'+_escH(p.id)+'"'+(d._prodId===p.id?' selected':'')+'>'+_escH(p.nome)+(fp?' — '+_escH(fp):'')+'</option>';
         }).join('');
     campos =
-      '<div><label class="cad-inp-lbl">Produto (da tabela única de Produtos)</label>'
+      '<div><label class="cad-inp-lbl">Produto — Fornecedor</label>'
       +'<select class="cad-inp" id="cf-prod-select" onchange="_cadPrecoProdutoChange()">'+prodSelOpts+'</select></div>'
       +'<div id="cf-apres-wrap"></div>';
     setTimeout(function(){ _cadPrecoMontarApresentacoes(d); }, 0);
   }
   container.innerHTML =
-    '<div class="cad-form" onclick="event.stopPropagation()"'+(aba==='produtos'?' style="max-width:880px"':'')+'>'
-    +'<div class="cad-form-t">'+(_cadEditIdx>=0?'Editar':'Novo')+' '+{produtos:'produto',clientes:'cliente',fornecedores:'fornecedor',precos:'preço'}[aba]+'</div>'
+    '<div class="cad-form" onclick="event.stopPropagation()"'+(aba==='produtos'||aba==='precos'?' style="max-width:880px"':'')+'>'
+    +'<div class="cad-form-t">'+(_cadEditIdx>=0?'Editar':'Novo')+' '+{produtos:'produto',clientes:'cliente',fornecedores:'fornecedor',precos:'preço — Tabela de preços'}[aba]+'</div>'
     +'<div class="cad-row" style="flex-direction:column;gap:8px">'+campos+'</div>'
     +'<div class="cad-form-btns">'
     +'<button class="cad-form-ok" onclick="_cadSalvarItem(\''+aba+'\')">Salvar</button>'
@@ -23023,6 +23024,33 @@ function _cadApSplit(a){
   if(!un) return {emb:'', um:''};
   if(_CAD_AP_UNID_PURA.test(un)) return {emb:'', um:un};
   return {emb:un, um:''};
+}
+/* Quantos itens da UNIDADE cabem numa embalagem — é o que dá baixa no
+   estoque (ex.: "Bandeja c/30" + Unid. → 3 bandejas vendidas = 90 unid.).
+   Lido do texto da embalagem: "c/30", "c/ 12" ou o número junto da
+   unidade ("Saco 40kg" com unidade Kg → 40). Sem número = 1 para 1. */
+function _cadApQtdEmb(emb, um){
+  var e = String(emb||''), u = _normAba(um).replace(/[.\s]+$/,'');
+  var m = e.match(/c\s*\/\s*(\d+(?:[.,]\d+)?)/i);
+  if(!m && u){
+    var re = new RegExp('(\\d+(?:[.,]\\d+)?)\\s*'+u.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','i');
+    m = _normAba(e).match(re);
+  }
+  var n = m ? Number(String(m[1]).replace(',','.')) : 0;
+  return n > 0 ? n : 0;
+}
+function _cadApBaixaHtml(a){
+  var e = String(a._fEmb||'').trim(), u = String(a._fUm||'').trim() || 'unid.';
+  var q = _cadApQtdEmb(e, u) || (e===a._fEmbIni && u===(a._fUmIni||'unid.') ? Number(a.qtdEmb)||0 : 0);
+  if(!e) return '<span style="font-size:12px;color:#4f4a42">Baixa no estoque: <b>1 '+_escH(u)+'</b> por item lançado.</span>';
+  if(q > 1) return '<span style="font-size:12px;color:#1c2e22">Baixa no estoque: <b>1 '+_escH(e)+' = '+q+' '+_escH(u)+'</b></span>';
+  if(/^(avulso|avulsa|granel|a granel|solto|solta|unitario|unitaria)$/.test(_normAba(e))) return '<span style="font-size:12px;color:#4f4a42">Baixa no estoque: <b>1 '+_escH(u)+'</b> por item lançado.</span>';
+  return '<span style="font-size:12px;color:#8a5a12">Baixa no estoque: <b>1 '+_escH(e)+' = 1 '+_escH(u)+'</b>. Se a embalagem tiver vários itens, escreva a quantidade nela (ex.: "Bandeja c/30").</span>';
+}
+function _cadApCampo(i, campo, v){
+  var a = _formApresentacoes[i]; if(!a) return;
+  a[campo] = v;
+  var b = document.getElementById('cad-ap-baixa-'+i); if(b) b.innerHTML = _cadApBaixaHtml(a);
 }
 function _cadApTemAba(a, aba){ return (a._abasForm||[]).some(function(x){ return _normAba(x)===_normAba(aba); }); }
 function _cadApPrepararForm(d){
@@ -23098,10 +23126,11 @@ function _cadApRender(){
       +'<div style="padding:10px 12px;display:flex;flex-direction:column;gap:10px;background:#f8f6f1">'
       +'<div style="display:flex;flex-wrap:wrap;gap:10px">'
       +'<div style="flex:1.6 1 220px;min-width:0"><label class="cad-inp-lbl">Embalagem</label>'
-      +'<input class="cad-inp" style="width:100%;box-sizing:border-box" list="dl-ap-emb-prod" placeholder="ex: Bandeja c/30, Saco 40kg, Caixa c/12..." value="'+_escH(a._fEmb||'')+'" oninput="_formApresentacoes['+i+']._fEmb=this.value"></div>'
+      +'<input class="cad-inp" style="width:100%;box-sizing:border-box" list="dl-ap-emb-prod" placeholder="ex: Bandeja c/30, Saco 40kg, Caixa c/12..." value="'+_escH(a._fEmb||'')+'" oninput="_cadApCampo('+i+',\'_fEmb\',this.value)"></div>'
       +'<div style="flex:1 1 140px;min-width:0"><label class="cad-inp-lbl">Unidade</label>'
-      +'<input class="cad-inp" style="width:100%;box-sizing:border-box" list="dl-ap-um-prod" placeholder="ex: Unid., Kg, Dúzia..." value="'+_escH(a._fUm||'')+'" oninput="_formApresentacoes['+i+']._fUm=this.value"></div>'
+      +'<input class="cad-inp" style="width:100%;box-sizing:border-box" list="dl-ap-um-prod" placeholder="ex: Unid., Kg, Dúzia..." value="'+_escH(a._fUm||'')+'" oninput="_cadApCampo('+i+',\'_fUm\',this.value)"></div>'
       +'</div>'
+      +'<div id="cad-ap-baixa-'+i+'" style="margin-top:-4px">'+_cadApBaixaHtml(a)+'</div>'
       +'<div><label class="cad-inp-lbl">Quem vê esta apresentação</label>'
       +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+grupos+'</div></div>'
       +'<div id="cad-ap-quem-'+i+'">'+_cadApQuemHtml(a)+'</div>'
@@ -23167,8 +23196,14 @@ function _cadProdMontarItem(nome){
       }
       if(e) a.emb = e; else delete a.emb;
       if(u) a.um = u; else delete a.um;
-      delete a.forma; delete a.qtdEmb;
+      delete a.forma;
+      var qe = _cadApQtdEmb(e, u);
+      if(qe > 1) a.qtdEmb = qe; else delete a.qtdEmb;
       mudou = true;
+    } else if(!a.qtdEmb){
+      // Apresentação antiga sem a quantidade gravada: lê da embalagem
+      var qe2 = _cadApQtdEmb(e, u);
+      if(qe2 > 1) a.qtdEmb = qe2;
     }
     // Abas: grava a lista explícita (conhecidas + desconhecidas preservadas)
     var ini = (a._abasIni||[]).map(_normAba).sort().join('|'), fim = (a._abasForm||[]).map(_normAba).sort().join('|');
@@ -23470,56 +23505,96 @@ function _cadApPreencher(a){
   _cadApNomeAtualizar();
   if(a && a.unid && !(a.forma || a.emb || a.qtdEmb || a.um)){ var out = document.getElementById('cf-ap-nome'); if(out) out.textContent = a.unid; }
 }
+function _cadTpFornecedorDe(p){
+  if(p.fornecedor) return p.fornecedor;
+  var fs = {}; _apresVigentes(p).forEach(function(a){ if(!a._excluido) fs[(a.fornecedor||'').trim()] = 1; });
+  var k = Object.keys(fs); return (k.length===1) ? k[0] : '';
+}
+function _cadTpDataBR(iso){ return iso ? iso.split('-').reverse().join('/') : ''; }
+/* Histórico de preços da apresentação: [{valor, desde:'AAAA-MM-DD'}].
+   Apresentação antiga (só "preco") vira um histórico de 1 linha, valendo
+   desde sempre (desde = ''). */
+function _precosHistorico(a){
+  if(Array.isArray(a.precos) && a.precos.length) return a.precos.slice().sort(function(x,y){ return (x.desde||'') < (y.desde||'') ? -1 : 1; });
+  return Number(a.preco) > 0 ? [{valor:Number(a.preco), desde:''}] : [];
+}
+/* Preço de referência numa DATA (a data do registro). Sem preço valendo
+   naquela data → null (o registro fica em branco, para preencher à mão). */
+function _precoApresNaData(a, dataIso){
+  var h = _precosHistorico(a);
+  if(!dataIso) return h.length ? (Number(h[h.length-1].valor) || null) : null;
+  var v = null;
+  h.forEach(function(e){ if((e.desde||'') <= dataIso) v = Number(e.valor) || null; });
+  return v;
+}
 function _cadPrecoMontarApresentacoes(dPre){
   var sel = document.getElementById('cf-prod-select');
   var wrap = document.getElementById('cf-apres-wrap');
   if(!sel || !wrap) return;
   var prod = (_cadDados.produtos||[]).find(function(p){ return p.id===sel.value; });
   if(!prod){
-    wrap.innerHTML = '<div style="font-size:12px;color:var(--mu);padding:8px 0">Escolha um produto para ver ou adicionar uma apresentação.</div>';
+    wrap.innerHTML = '<div style="font-size:12px;color:var(--mu);padding:8px 0">Escolha o produto para ver as apresentações e preencher os preços.</div>';
     return;
   }
-  var apresOpts = '<option value="_nova">+ Nova apresentação</option>'
-    + (prod.apresentacoes||[]).map(function(a,i){ return {a:a, i:i}; })
-      .filter(function(p){ return !p.a._excluido && _apresEhVigente(prod, p.a); })
-      .sort(function(x,y){ return (x.a.unid||'').localeCompare(y.a.unid||'','pt-BR'); })
-      .map(function(p){
-        var a = p.a, i = p.i;
-        return '<option value="'+i+'"'+(dPre && dPre._apresIdx===i?' selected':'')+'>'+_escH(a.unid)+(a.fornecedor?' — '+_escH(a.fornecedor):'')+'</option>';
-      }).join('');
-  // Só os setores do produto (definidos no cadastro do produto): aqui se
-  // marca em quais deles ESTA apresentação é usada.
-  var _setP = _cadSetoresDoProduto(prod);
-  var ABAS_APRES = CAD_ABAS_PROD.filter(function(x){ return !_setP.length || _setP.indexOf(x[0])>-1; });
-  var abasCheckboxes = ABAS_APRES.map(function(x){
-    return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">'
-      +'<input type="checkbox" class="cf-aba-chk" value="'+x[0]+'" style="width:16px;height:16px">'+_escH(x[1])+'</label>';
-  }).join('');
-  wrap.innerHTML =
-    '<div><label class="cad-inp-lbl">Apresentação</label>'
-    +'<select class="cad-inp" id="cf-apres-select" onchange="_cadPrecoApresChange()">'+apresOpts+'</select></div>'
-    +_apListaHtml('dl-ap-forma','forma')+_apListaHtml('dl-ap-emb','emb')+_apListaHtml('dl-ap-um','um')
-    +'<div id="cf-unid-nova-wrap" style="display:none"><input type="hidden" id="cf-unid-nova"></div>'
-    +'<div style="margin-top:8px"><label class="cad-inp-lbl">Forma (apresentação)</label>'
-    +'<input class="cad-inp" style="width:100%;box-sizing:border-box;min-width:0" id="cf-ap-forma" list="dl-ap-forma" placeholder="ex: Inteiro, Ralado, Polpa..." oninput="_cadApNomeAtualizar()"></div>'
-    +'<div style="display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1fr);gap:8px;margin-top:8px">'
-    +'<div style="min-width:0"><label class="cad-inp-lbl">Embalagem</label><input class="cad-inp" style="width:100%;box-sizing:border-box;min-width:0" id="cf-ap-emb" list="dl-ap-emb" placeholder="Saco, Bandeja..." oninput="_cadApNomeAtualizar()"></div>'
-    +'<div style="min-width:0"><label class="cad-inp-lbl">Qtd</label><input class="cad-inp" style="width:100%;box-sizing:border-box;min-width:0" id="cf-ap-qtd" type="text" inputmode="decimal" placeholder="—" oninput="_cadApNomeAtualizar()"></div>'
-    +'<div style="min-width:0"><label class="cad-inp-lbl">Unidade</label><input class="cad-inp" style="width:100%;box-sizing:border-box;min-width:0" id="cf-ap-um" list="dl-ap-um" placeholder="Unid., Kg..." oninput="_cadApNomeAtualizar()"></div>'
-    +'</div>'
-    +'<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#e9f4ec;font-size:12px;color:#1d6b34">Nome da apresentação: <b id="cf-ap-nome" style="font-size:14px">—</b></div>'
-    +'<div id="cf-ap-antigo" style="display:none;margin-top:4px;font-size:11px;color:var(--mu)"></div>'
-    +'<div style="margin-top:8px"><label class="cad-inp-lbl">Preço (R$)</label>'
-    +'<input class="cad-inp" style="width:100%;box-sizing:border-box;min-width:0" id="cf-preco" type="number" min="0" step="0.01" placeholder="0,00"></div>'
-    +'<div style="margin-top:8px"><label class="cad-inp-lbl">Fornecedor (opcional)</label>'
-    +'<input class="cad-inp" id="cf-fornecedor" placeholder="Nome do fornecedor..." list="fornecedores-datalist"></div>'
-    +'<div style="margin-top:10px"><label class="cad-inp-lbl">Usada nos setores</label>'
-    +'<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px">'+abasCheckboxes+'</div>'
-    +'<div style="font-size:11px;color:var(--mu);margin-top:4px">Só aparecem os setores do produto. Para incluir outro setor, edite o produto em Cadastros → Produtos.</div></div>';
-  // Se estiver editando um item de preco existente, ja seleciona a apresentacao certa
+  var hoje = (typeof _dataLocalHoje==='function') ? _dataLocalHoje() : new Date().toISOString().slice(0,10);
+  var vig = (prod.apresentacoes||[]).map(function(a,i){ return {a:a, i:i}; })
+    .filter(function(p){ return !p.a._excluido && _apresEhVigente(prod, p.a); })
+    .sort(function(x,y){ return (x.a.unid||'').localeCompare(y.a.unid||'','pt-BR',{sensitivity:'base',numeric:true}); });
+  var rot = {}; CAD_AP_GRUPOS.forEach(function(g){ g[3].forEach(function(x){ rot[_normAba(x[0])] = [g, x[1]]; }); });
+  var html = '<div style="display:flex;gap:8px;align-items:flex-start;background:#eef5ef;border:1px solid #cfe3d3;border-radius:8px;padding:9px 12px;font-size:12px;color:#1c2e22;line-height:1.45;margin:6px 0 4px">'
+    +'<span aria-hidden="true">ℹ️</span><span>O preço salvo aqui vale <b>a partir de hoje ('+_cadTpDataBR(hoje)+')</b>, para pedidos e coletas dessa data em diante. '
+    +'Registros já lançados guardam o preço da época e <b>não mudam</b>. Coleta de uma data sem preço na tabela fica em branco, para preencher à mão.</span></div>'
+    +'<label class="cad-inp-lbl" style="margin-top:8px">Apresentações de '+_escH(prod.nome)+'</label>';
+  if(!vig.length) html += '<div style="font-size:12px;color:var(--mu);padding:8px 0">Este produto não tem apresentação. Cadastre em Cadastros → Produtos.</div>';
+  vig.forEach(function(p, n){
+    var a = p.a, h = _precosHistorico(a);
+    var atual = h.length ? h[h.length-1] : null, anterior = h.length > 1 ? h[h.length-2] : null;
+    var sp = (typeof _cadApSplit==='function') ? _cadApSplit(a) : {emb:a.unid, um:''};
+    var um = sp.um || 'unid.', qe = Number(a.qtdEmb) || ((typeof _cadApQtdEmb==='function') ? _cadApQtdEmb(sp.emb, sp.um) : 0);
+    var baixa = qe > 1 ? '1 = '+qe+' '+_escH(um) : '1 '+_escH(um);
+    var tags = {};
+    (Array.isArray(a.abas) ? a.abas : []).forEach(function(x){ var r = rot[_normAba(x)]; if(r){ (tags[r[0][0]] = tags[r[0][0]] || {g:r[0], l:[]}).l.push(r[1]); } });
+    var tagsHtml = Object.keys(tags).map(function(k){ var t = tags[k];
+      return '<span style="font-family:\'DM Mono\',monospace;font-size:10px;color:'+t.g[1]+';background:'+t.g[2]+';padding:2px 7px;border-radius:4px">'+_escH(k)+(t.g[3].length>1?' ('+_escH(t.l.join(', '))+')':'')+'</span>';
+    }).join(' ') || '<span style="font-size:11px;color:#8a5a12">Nenhuma aba marcada</span>';
+    var foco = dPre && dPre._apresIdx === p.i;
+    html += '<div style="border:2px solid '+(foco?'#b8943f':'#2f5f9e')+';border-radius:10px;background:#fff;overflow:hidden;margin-top:8px">'
+      +'<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;background:#e3ebf6;padding:6px 12px">'
+      +'<span style="font-family:\'DM Mono\',monospace;font-size:11px;letter-spacing:1.2px;color:#24497a;font-weight:700">APRESENTAÇÃO '+(n+1)+'</span><span>'+tagsHtml+'</span></div>'
+      +'<div style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:#f8f6f1">'
+      +'<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">'
+      +'<div style="flex:1.5 1 200px;min-width:0"><label class="cad-inp-lbl">Embalagem · Unidade</label><div style="padding:9px 11px;border:1.5px dashed var(--ce);border-radius:7px;font-size:14px;font-weight:600;background:#fff">'+_escH(a.unid||'—')+'</div></div>'
+      +'<div style="flex:1 1 110px;min-width:0"><label class="cad-inp-lbl">Baixa no estoque</label><div style="padding:9px 0;font-size:13px">'+baixa+'</div></div>'
+      +'<div style="flex:1 1 140px;min-width:0"><label class="cad-inp-lbl">Preço (R$)</label>'
+      +'<input class="cad-inp cf-preco-ap" data-idx="'+p.i+'" data-atual="'+(atual?Number(atual.valor):'')+'" type="text" inputmode="decimal" placeholder="0,00" value="'+(atual?String(Number(atual.valor).toFixed(2)).replace('.',','):'')+'" oninput="_cadTpMudou(this)" style="width:100%;box-sizing:border-box;font-size:16px;font-weight:700;text-align:right"></div>'
+      +'</div>'
+      +'<div class="cf-preco-aviso" style="display:none;font-size:12px;color:#7a5a1a;background:#fbf4e2;border-radius:6px;padding:6px 10px"></div>'
+      +'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;font-size:11px;color:var(--mu);border-top:1px solid var(--ce);padding-top:6px">'
+      +'<span>'+(atual ? 'Vigente '+(atual.desde ? 'desde <b>'+_cadTpDataBR(atual.desde)+'</b>' : '<b>desde o início</b>') : '<b style="color:#8a5a12">Sem preço</b> — o vendedor não consegue fechar a linha')+'</span>'
+      +'<span>'+(anterior ? 'Anterior: R$ '+_fmt(anterior.valor)+(anterior.desde?' (desde '+_cadTpDataBR(anterior.desde)+')':'') : '')+'</span>'
+      +'</div></div></div>';
+  });
+  wrap.innerHTML = html;
   if(dPre && typeof dPre._apresIdx === 'number'){
-    document.getElementById('cf-apres-select').value = String(dPre._apresIdx);
-    _cadPrecoApresChange();
+    var f = wrap.querySelector('.cf-preco-ap[data-idx="'+dPre._apresIdx+'"]');
+    if(f) setTimeout(function(){ f.focus(); f.select(); }, 60);
+  }
+}
+function _cadTpValor(txt){
+  var t = String(txt||'').trim().replace(/[^\d,.-]/g,'');
+  if(!t) return null;
+  if(t.indexOf(',') > -1) t = t.replace(/\./g,'').replace(',','.');
+  var v = parseFloat(t); return isNaN(v) ? null : Math.round(v*100)/100;
+}
+function _cadTpMudou(inp){
+  var box = inp.closest('div[style*="border:2px"]'), av = box && box.querySelector('.cf-preco-aviso');
+  var atual = inp.getAttribute('data-atual') === '' ? null : Number(inp.getAttribute('data-atual'));
+  var v = _cadTpValor(inp.value);
+  var mudou = (v||null) !== (atual||null);
+  if(box) box.style.borderColor = mudou ? '#b8943f' : '#2f5f9e';
+  if(av){
+    av.style.display = mudou ? 'block' : 'none';
+    av.innerHTML = mudou ? (v ? 'Novo preço <b>R$ '+_fmt(v)+'</b> passa a valer ao salvar' : '<b>Sem preço</b> a partir de hoje, ao salvar')+(atual ? ' — preço atual R$ '+_fmt(atual)+'.' : '.') : '';
   }
 }
 
@@ -23643,71 +23718,32 @@ async function _cadSalvarItem(aba){
   } else if(aba==='precos'){
     var prodId = (document.getElementById('cf-prod-select')||{value:''}).value;
     var prod = (_cadDados.produtos||[]).find(function(p){ return p.id===prodId; });
-    if(!prod){ _toast('\u26a0\ufe0f Escolha um produto'); return; }
-    var selApres = document.getElementById('cf-apres-select');
-    var precoVal = parseFloat((document.getElementById('cf-preco')||{value:0}).value)||0;
-    var fornVal = (document.getElementById('cf-fornecedor')||{value:''}).value.trim();
-    // Abas marcadas — se TODAS estiverem marcadas, não grava restrição
-    // nenhuma (comportamento padrão: aparece em qualquer lugar).
-    var TODAS_ABAS = ['Aviario','Perda','Campo','Estoque','Vendas','Compras'];
-    var chksMarcados = Array.prototype.slice.call(document.querySelectorAll('.cf-aba-chk:checked')).map(function(c){ return c.value; });
-    // "Todas marcadas" OU "nenhuma marcada" viram a mesma coisa: sem
-    // restrição (aparece em qualquer lugar). Isso evita que uma
-    // apresentação fique invisível em todo lugar por engano, caso o
-    // admin desmarque tudo sem perceber.
-    // Sempre grava a lista explícita de abas marcadas (antes "todas marcadas"
-    // ou "nenhuma" viravam "sem restrição" = aparecia em qualquer aba).
-    // Nenhuma aba marcada é permitido: a apresentação fica só no cadastro
-    // e não aparece em nenhuma aba (coleta nem Pedidos).
-    var abasEscolhidas = chksMarcados; // [] = nenhuma aba
-    if(!prod.apresentacoes) prod.apresentacoes = [];
-    if(selApres && selApres.value !== '_nova'){
-      // Editando o preço/abas de uma apresentação já existente do produto
-      var idxA = parseInt(selApres.value,10);
-      if(prod.apresentacoes[idxA]){
-        // Campos estruturados (opcional numa apresentação antiga): se
-        // preenchidos, padronizam o nome; o nome anterior fica guardado.
-        var _apE = prod.apresentacoes[idxA];
-        var _g = function(id){ return (document.getElementById(id)||{value:''}).value.trim(); };
-        var _fF=_g('cf-ap-forma'), _fE=_g('cf-ap-emb'), _fQ=_g('cf-ap-qtd'), _fU=_g('cf-ap-um');
-        if(_fF || _fE || _fQ || _fU){
-          var _nm = _apresNomeComposto(_fF,_fE,_fQ,_fU);
-          _apE.forma=_fF; _apE.emb=_fE; _apE.qtdEmb=_fQ?Number(_fQ.replace(',','.')):''; _apE.um=_fU;
-          if(_nm && _nm !== _apE.unid){
-            // Versões antigas (ocultas) do mesmo nome são aposentadas junto —
-            // senão, com o nome novo, voltariam a aparecer como duplicata.
-            var _slugAnt = _slugApres(_apE.unid);
-            prod.apresentacoes.forEach(function(o){
-              if(o !== _apE && !o._excluido && _slugApres(o.unid) === _slugAnt && !_apresEhVigente(prod, o)){
-                o._excluido = true; o._excluidoEm = Date.now();
-              }
-            });
-            (_apE._unidAnteriores = _apE._unidAnteriores||[]).push(_apE.unid); _apE.unid = _nm;
-          }
-        }
-        prod.apresentacoes[idxA].preco = precoVal;
-        prod.apresentacoes[idxA]._editadoEm = Date.now();
-        if(fornVal) prod.apresentacoes[idxA].fornecedor = fornVal;
-        else delete prod.apresentacoes[idxA].fornecedor;
-        if(abasEscolhidas) prod.apresentacoes[idxA].abas = abasEscolhidas;
-        else delete prod.apresentacoes[idxA].abas;
-      }
-    } else {
-      // Nova apresentação (Unidade, Bandeja, Caixa, Kg, Sacos...)
-      var unidNova = (document.getElementById('cf-unid-nova')||{value:''}).value.trim();
-      if(!unidNova){ _toast('\u26a0\ufe0f Preencha a forma, a embalagem ou a unidade da apresentação'); return; }
-      var novaApres = {id:_gerarIdApres(), unid:unidNova, preco:precoVal, _criadoEm:Date.now()};
-      (function(g){ var F=g('cf-ap-forma'),E=g('cf-ap-emb'),Q=g('cf-ap-qtd'),U=g('cf-ap-um');
-        if(F) novaApres.forma=F; if(E) novaApres.emb=E; if(Q) novaApres.qtdEmb=Number(Q.replace(',','.')); if(U) novaApres.um=U;
-      })(function(id){ return (document.getElementById(id)||{value:''}).value.trim(); });
-      if(fornVal) novaApres.fornecedor = fornVal;
-      if(abasEscolhidas) novaApres.abas = abasEscolhidas;
-      prod.apresentacoes.push(novaApres);
-    }
+    if(!prod){ _toast('⚠️ Escolha um produto'); return; }
+    var hojeP = (typeof _dataLocalHoje==='function') ? _dataLocalHoje() : new Date().toISOString().slice(0,10);
+    var mudancas = [];
+    document.querySelectorAll('.cf-preco-ap').forEach(function(inp){
+      var a = prod.apresentacoes[parseInt(inp.getAttribute('data-idx'),10)];
+      if(!a) return;
+      var h = _precosHistorico(a), atual = h.length ? Number(h[h.length-1].valor) : null;
+      var v = _cadTpValor(inp.value);
+      if((v||null) === (atual||null)) return;
+      mudancas.push({a:a, h:h, de:atual, para:v||0});
+    });
+    if(!mudancas.length){ _cadEdicaoLimpar(); _toast('Nenhum preço alterado.'); return; }
+    var resumo = mudancas.map(function(m){ return '• '+m.a.unid+': '+(m.de?'R$ '+_fmt(m.de):'sem preço')+' → '+(m.para?'R$ '+_fmt(m.para):'sem preço'); }).join('\n');
+    if(!confirm('Novos preços de '+prod.nome+', valendo a partir de '+_cadTpDataBR(hojeP)+':\n\n'+resumo+'\n\nPedidos e registros já lançados não mudam. Confirmar?')) return;
+    mudancas.forEach(function(m){
+      var h = m.h.slice();
+      if(h.length && h[h.length-1].desde === hojeP) h[h.length-1] = {valor:m.para, desde:hojeP}; // 2ª mudança no mesmo dia
+      else h.push({valor:m.para, desde:hojeP});
+      m.a.precos = h;
+      m.a.preco = m.para;
+      m.a._editadoEm = Date.now();
+    });
     await _cadSalvar();
     _cadEdicaoLimpar();
     _cadRenderAba('precos');
-    _toast('\u2705 Preço salvo!');
+    _toast('✅ Preços salvos — valem a partir de '+_cadTpDataBR(hojeP));
     return;
   }
   var avisoCnpjDuplicado = '';
@@ -24010,7 +24046,7 @@ async function _cadInit(){
     <button class="cad-aba sel" onclick="_cadTrocaAba('produtos',this)">Produtos</button>
     <button class="cad-aba" onclick="_cadTrocaAba('clientes',this)">Clientes</button>
     <button class="cad-aba" onclick="_cadTrocaAba('fornecedores',this)">Fornecedores</button>
-    <button class="cad-aba" onclick="_cadTrocaAba('precos',this)">Apresentação</button>
+    <button class="cad-aba" onclick="_cadTrocaAba('precos',this)">Tabela de preços</button>
     <button class="cad-aba" onclick="_cadAbrirPublicar()" title="Publicar arquivos no GitHub">🚀 Publicar</button>
     <button class="cad-aba" onclick="_usuariosAbrir()" title="Usuários habilitados nos apps">👥 Usuários</button>
     <button class="cad-aba" id="cad-btn-enq" onclick="_enqAbrir()" title="Registros antigos a enquadrar no modelo atual">🧭 Enquadrar</button>
@@ -24056,7 +24092,7 @@ async function _cadInit(){
   <!-- Preços -->
   <div class="cad-painel" id="cad-p-precos">
     <div class="cad-rodape" style="flex-direction:column;gap:8px;align-items:stretch">
-      <button class="cad-btn-add" onclick="_cadNovoForm('precos')">+ Nova apresentação</button>
+      <button class="cad-btn-add" onclick="_cadNovoForm('precos')">+ Preço</button>
       <button class="cad-btn-add" style="background:rgba(0,0,0,.08);color:var(--tx)" onclick="_cadFechar()">Voltar ao aplicativo</button>
     </div>
     <div class="cad-lista" id="cad-lista-precos"></div>
