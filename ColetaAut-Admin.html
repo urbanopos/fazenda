@@ -683,6 +683,11 @@ body:has(#sec-compras.at) #contador{display:none}
 @media (min-width: 900px){ .jan-modal{align-items:center;justify-content:center;padding:32px} }
 .ver-linha{background:#fff;border:1px solid var(--ce);border-radius:6px;padding:7px 10px;margin-bottom:5px;font-size:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ver-btn{margin-left:auto;padding:4px 10px;border-radius:12px;border:1.5px solid var(--vc);background:rgba(28,78,34,.08);color:var(--vc);font-family:'DM Mono',monospace;font-size:10px;font-weight:700;cursor:pointer}
+/* Abas de coleta compactas — cabem na tela sem rolagem */
+#sec-aviario .sec-d,#sec-perda .sec-d,#sec-campo .sec-d,#sec-estoque .sec-d{margin-bottom:8px}
+#grid-aviario,#grid-perda,#grid-campo,#grid-estoque{gap:0;margin-bottom:10px}
+#grid-aviario .cg,#grid-perda .cg,#grid-campo .cg,#grid-estoque .cg{margin-top:8px}
+.corpo{padding-bottom:calc(24px + env(safe-area-inset-bottom));min-height:calc(100vh - 92px)}
 </style>
 </head>
 <body>
@@ -11697,8 +11702,8 @@ function _caInjetarMenuBtn(){
     .catch(function(e){ console.log('SW:', e.message); });
 })();
 
-var _caFP = '29038d220ab3';
-var _caBuild = '20261127220000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caFP = '346cac818369';
+var _caBuild = '20261127230000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -12661,7 +12666,7 @@ function _cardColetaSetor(setor, cl, forn){
   }).join('');
   return '<div id="lista-'+setor+'" style="margin-bottom:12px"></div>'
     +'<div class="pc at pc-edit'+(cl?' '+cl:'')+'" id="card-'+k+'" style="cursor:default">'
-    +'<div class="pbd" style="display:block;padding:16px 14px" id="body-'+k+'">'
+    +'<div class="pbd" style="display:block;padding:10px 12px" id="body-'+k+'">'
 
     +'<div class="cg"><span class="cl">Item coletado</span>'
     +'<div style="display:flex;gap:8px;align-items:center">'
@@ -12700,25 +12705,23 @@ function _cardColetaSetor(setor, cl, forn){
     +'<input type="hidden" id="eunid-'+k+'" value="">'
     +'<input type="hidden" id="epreco-'+k+'" value="0">'
 
-    +'<div class="cg" style="display:flex;gap:10px;align-items:flex-start;margin-top:14px">'
-    +'<div style="flex:1;min-width:0"><span class="cl">Apresentação</span><div id="apres-wrap-'+k+'"></div></div>'
-    +'<div style="flex:0 0 110px"><span class="cl">Preço (R$)</span><input type="text" id="preco-vis-'+k+'" readonly placeholder="—" style="width:100%;height:38px;box-sizing:border-box;padding:0 9px;border:1px solid #ddd;border-radius:6px;font-size:14px;background:#f0ede6"></div>'
-    +'</div>'
-
-    +'<div id="apres-campos-'+k+'" style="display:none">'
-    +'<div class="cg" style="display:flex;gap:10px;align-items:flex-start">'
-    +'<div style="flex:0 0 1.8cm"><span class="cl">Quantidade</span>'
+    // Apresentação + Quantidade na mesma linha; fornecedor como texto
+    // pequeno; observação numa linha só. Sem campo de preço nas abas de
+    // coleta (o preço vem da Tabela de preços, pela data da coleta).
+    +'<div class="cg" style="display:flex;gap:8px;align-items:flex-end;margin-top:8px">'
+    +'<div style="flex:1;min-width:0"><span class="cl">Embalagem / Unidade</span><div id="apres-wrap-'+k+'"></div></div>'
+    +'<div id="apres-campos-'+k+'" style="display:none;flex:0 0 118px"><span class="cl">Quantidade</span>'
     +'<div class="step" style="display:flex;align-items:center;height:38px;overflow:hidden">'
-    +'<button class="sb" onclick="stepQ(\''+k+'\',1,-1)" style="width:20px;height:38px;font-size:16px;flex-shrink:0">-</button>'
-    +'<input class="si" type="number" id="qtd-'+k+'" inputmode="decimal" min="0" step="1" value="0" onkeypress="if(event.key===\'Enter\'){_adicionarItemSessao(\''+setor+'\');return false;}" style="height:38px!important;padding:0!important;font-size:13px!important;width:100%;min-width:0">'
-    +'<button class="sb" onclick="stepQ(\''+k+'\',1,1)" style="width:20px;height:38px;font-size:16px;flex-shrink:0">+</button>'
+    +'<button class="sb" onclick="stepQ(\''+k+'\',1,-1)" style="width:32px;height:38px;font-size:18px;flex-shrink:0">-</button>'
+    +'<input class="si" type="number" id="qtd-'+k+'" inputmode="decimal" min="0" step="1" value="0" onkeypress="if(event.key===\'Enter\'){_adicionarItemSessao(\''+setor+'\');return false;}" style="height:38px!important;padding:0!important;font-size:15px!important;width:100%;min-width:0">'
+    +'<button class="sb" onclick="stepQ(\''+k+'\',1,1)" style="width:32px;height:38px;font-size:18px;flex-shrink:0">+</button>'
     +'</div></div>'
-    +'<div style="flex:1;min-width:0"><span class="cl">Fornecedor</span><input type="text" id="for-'+k+'" readonly placeholder="—" style="width:100%;height:38px;box-sizing:border-box;padding:0 9px;border:1px solid #ddd;border-radius:6px;font-size:14px;background:#f0ede6"></div>'
     +'</div>'
-    +'<div class="cg"><span class="cl">Observação (opcional)</span><textarea id="obs-'+k+'" placeholder="Ex: lote A, qualidade boa..."></textarea></div>'
-    +'<div class="card-acoes"><button type="button" class="btn-con" onclick="_adicionarItemSessao(\''+setor+'\')">+ Adicionar item</button></div>'
+    +'<div style="display:flex;align-items:center;gap:4px;margin-top:4px;font-size:12px;color:var(--mu)">Fornecedor:'
+    +'<input type="text" id="for-'+k+'" readonly placeholder="—" tabindex="-1" style="flex:1;min-width:0;border:0;background:transparent;padding:0;font-size:12px;font-weight:700;color:var(--tx);outline:none"></div>'
+    +'<div class="cg" style="margin-top:8px"><span class="cl">Observação (opcional)</span><input type="text" id="obs-'+k+'" placeholder="Ex: lote A, qualidade boa..." style="width:100%;height:38px;box-sizing:border-box;padding:0 10px;border:1px solid #ddd;border-radius:6px;font-size:14px"></div>'
+    +'<div class="card-acoes" style="margin-top:10px;padding-top:10px"><button type="button" class="btn-con" onclick="_adicionarItemSessao(\''+setor+'\')">+ Adicionar item</button></div>'
     +'<div id="aviso-add-'+k+'" style="display:none;margin-top:8px;padding:8px 10px;border-radius:6px;background:#e7f5ea;border:1px solid #b7dfc0;color:#1a6b2a;font-size:12px;line-height:1.4"></div>'
-    +'</div>'
     +'</div>'
 
     +'</div></div>';
@@ -12935,7 +12938,7 @@ function _adicionarItemSessao(setor){
     tipo = tipoEl ? tipoEl.value : 'Entrada';
   }
   _sessaoInit();
-  _sessaoItens[setor].push({nome:nome, unid:unid, qtd:qtd, preco:preco, obs:obs.trim(), forn:forn.trim(), tipo:tipo});
+  _sessaoItens[setor].push({nome:nome, unid:unid, qtd:qtd, preco:0, obs:obs.trim(), forn:forn.trim(), tipo:tipo}); // preço: pela data, na gravação
   // Prepara o formulario para o PROXIMO item SEM recolher o card.
   // Antes o card inteiro fechava aqui: a tela "encolhia" de uma vez e o
   // botão "Enviar coleta" subia para baixo do dedo — o toque seguinte (ou o
@@ -12947,9 +12950,7 @@ function _adicionarItemSessao(setor){
   if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
   var avisoAdd = document.getElementById('aviso-add-'+k);
   if(avisoAdd){
-    avisoAdd.innerHTML = '✅ <strong>'+_escH(nome)+'</strong> ('+qtd+' '+_escH(unid)+') adicionado à lista.<br>'
-      +'Para lançar outro item, escolha-o no campo <strong>Item coletado</strong> acima (ou informe outra quantidade). '
-      +'Quando terminar, toque em <strong>Enviar coleta</strong>.';
+    avisoAdd.innerHTML = '✅ <strong>'+_escH(nome)+'</strong> ('+qtd+' '+_escH(unid)+') na lista. Lance outro item ou toque em <strong>Enviar coleta</strong>.';
     avisoAdd.style.display = 'block';
   }
   _renderListaSessao(setor);
