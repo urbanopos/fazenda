@@ -11882,8 +11882,8 @@ function _caInjetarMenuBtn(){
     .catch(function(e){ console.log('SW:', e.message); });
 })();
 
-var _caFP = '5afd137dbde3';
-var _caBuild = '20261110084000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caFP = 'f17e1084aaaf';
+var _caBuild = '20261127200000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -22929,13 +22929,18 @@ function _cadMostrarForm(aba, dados){
       // Sem campo "Setor": os setores são as caixas abaixo. O setor do
       // produto (usado em listas e relatórios) é a 1ª caixa marcada.
       '<input type="hidden" id="cf-setor" value="'+_escH(d.setor||'')+'">'
-      +'<div><label class="cad-inp-lbl">Nome do produto</label>'
-      +'<input class="cad-inp" id="cf-nome" placeholder="ex: Ovos de Capoeira" value="'+_escH(d.nome||'')+'"></div>'
-      +_cadProdAbasHtml(d)
-      +'<div><label class="cad-inp-lbl">Apresentações (unidade + preço) — um produto pode ter mais de uma</label>'
+      +'<div style="display:flex;flex-wrap:wrap;gap:10px">'
+      +'<div style="flex:1.4 1 260px;min-width:0"><label class="cad-inp-lbl">Nome do produto</label>'
+      +'<input class="cad-inp" style="width:100%;box-sizing:border-box;font-size:15px" id="cf-nome" placeholder="ex: Ovos de Capoeira" value="'+_escH(d.nome||'')+'"></div>'
+      +'<div style="flex:1 1 200px;min-width:0"><label class="cad-inp-lbl">Fornecedor</label>'
+      +_cadProdFornSelectHtml(d)+'</div>'
+      +'</div>'
+      +'<div style="border-top:1px solid var(--ce);padding-top:10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px">'
+      +'<label class="cad-inp-lbl" style="margin:0">Apresentações do produto</label>'
+      +'<span style="font-size:11px;color:var(--mu)">As caixas marcadas definem quem vê cada apresentação. Preços: Cadastros → Apresentação.</span></div>'
       +'<div id="cad-apresentacoes-lista"></div>'
-      +'<button type="button" class="cad-form-cancel" style="margin-top:6px" onclick="_cadAdicionarApresentacao()">+ Adicionar apresentação</button>'
-      +'</div>';
+      +'<button type="button" onclick="_cadApNova()" style="align-self:flex-start;padding:10px 16px;border:2px dashed var(--ac);border-radius:8px;background:rgba(184,148,63,.08);color:#7a5a1a;font-size:13px;font-weight:700;cursor:pointer">+ Adicionar apresentação</button>';
+    _cadApPrepararForm(d);
   } else if(aba==='clientes'){
     campos =
       '<div><label class="cad-inp-lbl">Nome</label>'
@@ -22974,7 +22979,7 @@ function _cadMostrarForm(aba, dados){
     setTimeout(function(){ _cadPrecoMontarApresentacoes(d); }, 0);
   }
   container.innerHTML =
-    '<div class="cad-form" onclick="event.stopPropagation()">'
+    '<div class="cad-form" onclick="event.stopPropagation()"'+(aba==='produtos'?' style="max-width:880px"':'')+'>'
     +'<div class="cad-form-t">'+(_cadEditIdx>=0?'Editar':'Novo')+' '+{produtos:'produto',clientes:'cliente',fornecedores:'fornecedor',precos:'preço'}[aba]+'</div>'
     +'<div class="cad-row" style="flex-direction:column;gap:8px">'+campos+'</div>'
     +'<div class="cad-form-btns">'
@@ -22987,11 +22992,216 @@ function _cadMostrarForm(aba, dados){
   container.style.cssText = 'display:flex;position:fixed;inset:0;z-index:9600;background:rgba(0,0,0,.55);align-items:center;justify-content:center;padding:20px;overflow-y:auto';
   container.onclick = function(){ _cadEdicaoLimpar(); };
   if(aba==='produtos'){
-    _formApresentacoes.sort(function(x,y){ return (x.unid||'').localeCompare(y.unid||'','pt-BR',{sensitivity:'base',numeric:true}); });
-    _cadRenderApresentacoes();
+    _cadApRender();
   }
   var first = container.querySelector('input');
   if(first) setTimeout(function(){ first.focus(); },50);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   CADASTRO DE PRODUTO — TELA ÚNICA (nome + fornecedor + apresentações)
+   Cada apresentação: Embalagem, Unidade e as abas onde aparece, agrupadas
+   por quem vê (Coletores / Vendedores / Admin). TODAS as abas aparecem
+   sempre — nada escondido é apagado ao salvar. Abas que a apresentação
+   tenha e que esta tela não conheça são preservadas.
+   ════════════════════════════════════════════════════════════════ */
+var CAD_AP_GRUPOS = [
+  ['Coletores', '#2d6a4f', '#e7f3ec', [['Aviario','Aviário'],['Perda','Perda'],['Campo','Campo'],['Estoque','Estoque']]],
+  ['Vendedores','#7a3a00', '#fbeee0', [['Vendas','Pedidos (Vendas)']]],
+  ['Admin',     '#24497a', '#e3ebf6', [['Compras','Compras']]]
+];
+var _CAD_AP_UNID_PURA = /^(unid\.?|unids?\.?|un\.?|und\.?|unidades?|kg\.?|kgs|g|gr|l|lt|litros?|ml|d[uú]zias?|dz|cac\.?|cachos?|sacos?|sc|cx|caixas?|ma[cç]os?|p[eé]s?|pacotes?|pct|ton|arrobas?)$/i;
+var _cadProdOrig = null;
+function _cadApSplit(a){
+  var um = String(a.um||'').trim(), un = String(a.unid||'').trim();
+  if(um){
+    var emb = un, low = un.toLowerCase(), ul = um.toLowerCase();
+    if(low === ul) emb = '';
+    else if(low.slice(-(ul.length+1)) === ' '+ul) emb = un.slice(0, un.length-um.length).trim();
+    return {emb:emb, um:um};
+  }
+  if(!un) return {emb:'', um:''};
+  if(_CAD_AP_UNID_PURA.test(un)) return {emb:'', um:un};
+  return {emb:un, um:''};
+}
+function _cadApTemAba(a, aba){ return (a._abasForm||[]).some(function(x){ return _normAba(x)===_normAba(aba); }); }
+function _cadApPrepararForm(d){
+  _cadProdOrig = (d && d.id) ? d : null;
+  var abaSetor = _cadAbaDoSetor(d && d.setor);
+  if(d && d.apresentacoes && d.apresentacoes.length){
+    _formApresentacoes = _apresGarantirIds([{apresentacoes:JSON.parse(JSON.stringify(d.apresentacoes))}])[0].apresentacoes;
+  } else {
+    _formApresentacoes = [{id:_gerarIdApres(), unid:(d&&d.unid)||'', preco:0, _criadoEm:Date.now(), _nova:true, abas: abaSetor?[abaSetor]:[]}];
+  }
+  var vig = _apresVigentes({setor:d&&d.setor, apresentacoes:_formApresentacoes});
+  _formApresentacoes.forEach(function(a){
+    a._vis = !a._excluido && (vig.indexOf(a) > -1 || !(a.unid||'').trim() || a._nova);
+    var sp = _cadApSplit(a);
+    a._fEmb = a._fEmbIni = sp.emb;
+    a._fUm  = a._fUmIni  = sp.um;
+    a._unidIni = a.unid || '';
+    // Abas como estão HOJE (mesma regra do app): lista explícita, ou — sem
+    // lista — só o setor do produto.
+    a._abasForm = Array.isArray(a.abas) ? a.abas.slice() : (abaSetor ? [abaSetor] : []);
+    a._abasIni = a._nova ? [] : a._abasForm.slice();
+  });
+  _formApresentacoes.sort(function(x,y){ return (x.unid||'').localeCompare(y.unid||'','pt-BR',{sensitivity:'base',numeric:true}); });
+}
+function _cadProdFornSelectHtml(d){
+  var vis = (d && d.apresentacoes || []).filter(function(a){ return !a._excluido && _apresEhVigente(d, a); });
+  var fs = {}; vis.forEach(function(a){ fs[(a.fornecedor||'').trim()] = 1; });
+  var distintos = Object.keys(fs);
+  var atual = (d && d.fornecedor) ? d.fornecedor : (distintos.length === 1 ? distintos[0] : (distintos.length > 1 ? '__varios' : ''));
+  var nomes = (_cadDados.fornecedores||[]).filter(function(f){ return !f._excluido && f.nome; }).map(function(f){ return f.nome.trim(); });
+  distintos.forEach(function(n){ if(n && nomes.indexOf(n) === -1) nomes.push(n); });
+  if(atual && atual !== '__varios' && nomes.indexOf(atual) === -1) nomes.push(atual);
+  nomes.sort(function(a,b){ return a.localeCompare(b,'pt-BR'); });
+  return '<select class="cad-inp" id="cf-fornecedor-prod" style="width:100%;box-sizing:border-box;font-size:15px">'
+    +'<option value=""'+(atual===''?' selected':'')+'>— Sem fornecedor —</option>'
+    +(distintos.length > 1 ? '<option value="__varios"'+(atual==='__varios'?' selected':'')+'>(varia por apresentação — manter como está)</option>' : '')
+    +nomes.map(function(n){ return '<option value="'+_escH(n)+'"'+(n===atual?' selected':'')+'>'+_escH(n)+'</option>'; }).join('')
+    +'</select>';
+}
+function _cadApQuemHtml(a){
+  var quem = [];
+  CAD_AP_GRUPOS.forEach(function(g){
+    var m = g[3].filter(function(x){ return _cadApTemAba(a, x[0]); }).map(function(x){ return x[1]; });
+    if(m.length) quem.push(g[0]+(g[3].length>1 ? ' ('+m.join(', ')+')' : ''));
+  });
+  return quem.length
+    ? '<div style="font-size:12px;color:#1c2e22;background:#eef5ef;border-radius:6px;padding:6px 10px">Quem vê esta apresentação: <b>'+_escH(quem.join(' · '))+'</b></div>'
+    : '<div style="font-size:12px;color:#8a5a12;background:#fdf3e2;border:1px solid #ecd4a8;border-radius:6px;padding:6px 10px"><b>Ninguém verá esta apresentação</b> — marque ao menos uma caixa.</div>';
+}
+function _cadApRender(){
+  var cont = document.getElementById('cad-apresentacoes-lista');
+  if(!cont) return;
+  var visiveis = _formApresentacoes.filter(function(a){ return a._vis && !a._excluido; });
+  var n = 0;
+  cont.innerHTML = _formApresentacoes.map(function(a, i){
+    if(!a._vis || a._excluido) return '';
+    n++;
+    var grupos = CAD_AP_GRUPOS.map(function(g){
+      return '<div style="flex:'+(g[3].length>1?'2.4 1 260px':'1 1 130px')+';border:1px solid var(--ce);border-radius:8px;padding:6px 10px;background:#fff">'
+        +'<span style="display:inline-block;font-family:\'DM Mono\',monospace;font-size:10px;letter-spacing:1px;text-transform:uppercase;font-weight:700;color:'+g[1]+';background:'+g[2]+';padding:2px 7px;border-radius:4px;margin-bottom:2px">'+g[0]+'</span>'
+        +'<div style="display:flex;flex-wrap:wrap;gap:0 14px">'
+        +g[3].map(function(x){
+          return '<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;min-height:30px">'
+            +'<input type="checkbox"'+(_cadApTemAba(a, x[0])?' checked':'')+' onchange="_cadApAba('+i+',\''+x[0]+'\',this.checked)" style="width:17px;height:17px;margin:0">'+_escH(x[1])+'</label>';
+        }).join('')
+        +'</div></div>';
+    }).join('');
+    return '<div style="border:2px solid #2f5f9e;border-radius:10px;background:#fff;overflow:hidden;margin-bottom:10px">'
+      +'<div style="display:flex;align-items:center;justify-content:space-between;background:#e3ebf6;padding:6px 12px">'
+      +'<span style="font-family:\'DM Mono\',monospace;font-size:11px;letter-spacing:1.2px;color:#24497a;font-weight:700">APRESENTAÇÃO '+n+(a._nova?' · NOVA':'')+'</span>'
+      +(visiveis.length > 1 ? '<button type="button" onclick="_cadApRemover('+i+')" aria-label="Remover apresentação" style="width:30px;height:30px;border:1px solid #f3cccc;background:#fde8e8;color:#a03030;border-radius:6px;font-size:14px;cursor:pointer">✕</button>' : '')
+      +'</div>'
+      +'<div style="padding:10px 12px;display:flex;flex-direction:column;gap:10px;background:#f8f6f1">'
+      +'<div style="display:flex;flex-wrap:wrap;gap:10px">'
+      +'<div style="flex:1.6 1 220px;min-width:0"><label class="cad-inp-lbl">Embalagem</label>'
+      +'<input class="cad-inp" style="width:100%;box-sizing:border-box" list="dl-ap-emb-prod" placeholder="ex: Bandeja c/30, Saco 40kg, Caixa c/12..." value="'+_escH(a._fEmb||'')+'" oninput="_formApresentacoes['+i+']._fEmb=this.value"></div>'
+      +'<div style="flex:1 1 140px;min-width:0"><label class="cad-inp-lbl">Unidade</label>'
+      +'<input class="cad-inp" style="width:100%;box-sizing:border-box" list="dl-ap-um-prod" placeholder="ex: Unid., Kg, Dúzia..." value="'+_escH(a._fUm||'')+'" oninput="_formApresentacoes['+i+']._fUm=this.value"></div>'
+      +'</div>'
+      +'<div><label class="cad-inp-lbl">Quem vê esta apresentação</label>'
+      +'<div style="display:flex;flex-wrap:wrap;gap:8px">'+grupos+'</div></div>'
+      +'<div id="cad-ap-quem-'+i+'">'+_cadApQuemHtml(a)+'</div>'
+      +'</div></div>';
+  }).join('')
+  + (typeof _apListaHtml==='function' ? _apListaHtml('dl-ap-emb-prod','emb')+_apListaHtml('dl-ap-um-prod','um') : '');
+}
+function _cadApAba(i, aba, marcado){
+  var a = _formApresentacoes[i]; if(!a) return;
+  var l = (a._abasForm||[]).filter(function(x){ return _normAba(x)!==_normAba(aba); });
+  if(marcado) l.push(aba);
+  a._abasForm = l;
+  var q = document.getElementById('cad-ap-quem-'+i); if(q) q.innerHTML = _cadApQuemHtml(a);
+}
+function _cadApNova(){
+  _formApresentacoes.push({id:_gerarIdApres(), unid:'', preco:0, _criadoEm:Date.now(), _nova:true, _vis:true, _fEmb:'', _fUm:'', _fEmbIni:'', _fUmIni:'', _unidIni:'', _abasForm:[], _abasIni:[]});
+  _cadApRender();
+}
+function _cadApRemover(i){
+  var a = _formApresentacoes[i]; if(!a) return;
+  var nome = a.unid || [a._fEmb,a._fUm].filter(Boolean).join(' ') || 'esta apresentação';
+  if(!a._nova && !confirm('Remover a apresentação "'+nome+'"?\n\nEla deixará de aparecer para coletores, vendedores e admin. Os registros já lançados não são alterados.')) return;
+  if(a._nova) _formApresentacoes.splice(i,1);
+  else { a._excluido = true; a._excluidoEm = Date.now(); a._removidaAgora = true; }
+  _cadApRender();
+}
+/* Monta o produto a partir da tela única. Devolve null se o usuário cancelar
+   ou faltar algo. Só altera o que mudou na tela. */
+function _cadProdMontarItem(nome){
+  if(!nome){ _toast('⚠️ Informe o nome do produto'); return null; }
+  var lista = _formApresentacoes || [];
+  var vis = lista.filter(function(a){ return a._vis && !a._excluido; });
+  if(!vis.length){ _toast('⚠️ Informe ao menos uma apresentação'); return null; }
+  if(vis.some(function(a){ return !String(a._fEmb||'').trim() && !String(a._fUm||'').trim(); })){
+    _toast('⚠️ Preencha a embalagem ou a unidade de cada apresentação (ou remova a que está vazia)'); return null;
+  }
+  var rotulo = {}; CAD_AP_GRUPOS.forEach(function(g){ g[3].forEach(function(x){ rotulo[_normAba(x[0])] = x[1]; }); });
+  var nomeAp = function(a){ return [String(a._fEmb||'').trim(), String(a._fUm||'').trim()].filter(Boolean).join(' ') || a.unid || '—'; };
+  // Avisos antes de gravar: abas retiradas, apresentações removidas, sem nenhuma aba
+  var avisos = [];
+  vis.forEach(function(a){
+    (a._abasIni||[]).forEach(function(x){
+      if(!_cadApTemAba(a, x)) avisos.push('• '+nomeAp(a)+': deixa de aparecer em '+(rotulo[_normAba(x)]||x));
+    });
+    var conhecidas = (a._abasForm||[]).filter(function(x){ return rotulo[_normAba(x)]; });
+    if(!conhecidas.length) avisos.push('• '+nomeAp(a)+': nenhuma caixa marcada — ninguém verá esta apresentação');
+  });
+  lista.forEach(function(a){ if(a._removidaAgora) avisos.push('• '+(a.unid||nomeAp(a))+': apresentação removida'); });
+  if(avisos.length && !confirm('Confira antes de salvar:\n\n'+avisos.join('\n')+'\n\nConfirmar estas alterações?')) return null;
+
+  var agora = Date.now();
+  var fornSel = (document.getElementById('cf-fornecedor-prod')||{value:'__varios'}).value;
+  var slugsVis = {};
+  vis.forEach(function(a){
+    var e = String(a._fEmb||'').trim(), u = String(a._fUm||'').trim();
+    var mudou = false;
+    // Embalagem / Unidade: só renomeia se o usuário mexeu nesses campos
+    if(e !== a._fEmbIni || u !== a._fUmIni || !(a.unid||'').trim()){
+      var nm = _apresNomeComposto('', e, '', u);
+      if(nm && nm !== a.unid){
+        if((a.unid||'').trim()) (a._unidAnteriores = a._unidAnteriores||[]).push(a.unid);
+        a.unid = nm;
+      }
+      if(e) a.emb = e; else delete a.emb;
+      if(u) a.um = u; else delete a.um;
+      delete a.forma; delete a.qtdEmb;
+      mudou = true;
+    }
+    // Abas: grava a lista explícita (conhecidas + desconhecidas preservadas)
+    var ini = (a._abasIni||[]).map(_normAba).sort().join('|'), fim = (a._abasForm||[]).map(_normAba).sort().join('|');
+    if(ini !== fim || !Array.isArray(a.abas)){ a.abas = (a._abasForm||[]).slice(); if(ini !== fim) mudou = true; }
+    // Fornecedor do produto vale para todas as apresentações (exceto "varia")
+    if(fornSel !== '__varios' && (a.fornecedor||'') !== fornSel){
+      if(fornSel) a.fornecedor = fornSel; else delete a.fornecedor;
+      mudou = true;
+    }
+    if(mudou) a._editadoEm = agora;
+    slugsVis[_slugApres(a.unid)] = 1;
+    if(a._unidIni) slugsVis[_slugApres(a._unidIni)] = 1;
+  });
+  // Versões antigas (ocultas) das apresentações desta tela são aposentadas —
+  // senão uma delas poderia "voltar" a aparecer depois desta alteração.
+  lista.forEach(function(a){
+    if(a._vis || a._excluido || !(a.unid||'').trim()) return;
+    if(slugsVis[_slugApres(a.unid)]){ a._excluido = true; a._excluidoEm = agora; }
+  });
+  var apresentacoes = lista.filter(function(a){ return !(a._nova && a._excluido); }).map(function(a){
+    var o = Object.assign({}, a);
+    ['_vis','_fEmb','_fUm','_fEmbIni','_fUmIni','_unidIni','_abasForm','_abasIni','_nova','_removidaAgora'].forEach(function(k){ delete o[k]; });
+    o.unid = (o.unid||'').trim();
+    o.preco = parseFloat(o.preco)||0;
+    return o;
+  });
+  // Setores do produto = soma das abas marcadas nas apresentações
+  var setores = CAD_ABAS_PROD.map(function(x){ return x[0]; }).filter(function(k){ return vis.some(function(a){ return _cadApTemAba(a, k); }); });
+  var setorAtual = (document.getElementById('cf-setor')||{value:''}).value.trim();
+  var setor = (setorAtual && setores.indexOf(_cadAbaDoSetor(setorAtual)) > -1) ? setorAtual : (setores[0] || setorAtual);
+  var item = Object.assign({}, _cadProdOrig || {}, {id:'p'+agora, setor:setor, nome:nome, apresentacoes:apresentacoes, setores:setores});
+  if(fornSel && fornSel !== '__varios') item.fornecedor = fornSel; else if(fornSel === '') delete item.fornecedor;
+  return item;
 }
 
 function _gerarIdApres(){
@@ -23361,7 +23571,10 @@ async function _cadSalvarItem(aba){
   var item = {};
   var nome = (document.getElementById('cf-nome')||{value:''}).value.trim();
   var prodNome = (document.getElementById('cf-prodnome')||{value:''}).value.trim();
-  if(aba==='produtos'){
+  if(aba==='produtos' && document.getElementById('cf-fornecedor-prod')){
+    item = _cadProdMontarItem(nome);
+    if(!item) return;
+  } else if(aba==='produtos'){
     // Preserva a configuração de "abas" de cada apresentação — esse campo
     // é exclusivo da tela de Apresentação; salvar um produto por aqui
     // (ex: só corrigindo o nome) nunca deve apagar essa configuração.
