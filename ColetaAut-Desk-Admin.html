@@ -11674,7 +11674,7 @@ async function _caGetDir(){
   return root.getDirectoryHandle(FSJ_DIR,{create:true});
 }
 async function _caOpfsLer(nome){
-  try{ var d=await _caGetDir(),fh=await d.getFileHandle(nome),f=await fh.getFile(); return f.text(); }catch(e){return null;}
+  try{ var d=await _caGetDir(),fh=await d.getFileHandle(nome),f=await fh.getFile(); return await f.text(); }catch(e){return null;}
 }
 async function _caOpfsSalvar(nome,txt){
   try{ var d=await _caGetDir(),fh=await d.getFileHandle(nome,{create:true}),sw=await fh.createWritable(); await sw.write(txt); await sw.close(); }catch(e){}
@@ -12420,10 +12420,10 @@ function _apresHabilitadaNaAba(prod, a, label){
    lançamentos em aba não autorizada, não só para esconder da lista) */
 function _itemHabilitadoNaAba(setorKeyOuLabel, nome){
   var label = (SETORES[setorKeyOuLabel]||{}).label || setorKeyOuLabel;
-  var alvo = String(nome||'').trim().toLowerCase();
+  var alvo = _sdNorm(nome);
   if(!alvo) return false;
   return (_cadDados.produtos||[]).some(function(pr){
-    if(pr._excluido || (pr.nome||'').trim().toLowerCase() !== alvo) return false;
+    if(pr._excluido || _sdNorm(pr.nome) !== alvo) return false;
     return (pr.apresentacoes||[]).some(function(a){ return _apresHabilitadaNaAba(pr, a, label); });
   });
 }
@@ -12924,7 +12924,7 @@ function _catalogoApresentacoesPara(setor, nome){
       (p.apresentacoes||[]).forEach(function(a){
         if(a._excluido) return;
         if(!_apresHabilitadaNaAba(p, a, label)) return;
-        out.push({unid:(a.unid||'').trim(), preco:Number(a.preco)||0, fornecedor:a.fornecedor||''});
+        out.push({unid:(a.unid||'').trim(), preco:Number(a.preco)||0, fornecedor:a.fornecedor||'', ant:(a._unidAnteriores||[]).slice()});
       });
     }
   });
@@ -14861,12 +14861,7 @@ function _reenviarPedidoIdx(idxFiltrado){
     _gerarImagemComPago(p);
     return;
   }
-  var linhas = (p.itens||[]).map(function(it){
-    var sub = it.sub || (it.qtd * it.preco) || 0;
-    var col5 = it.col5 || ('R$ '+_fmt(sub));
-    return {col1:it.col1||it.data, col2:it.nome||it.col2, col3:it.col3||(it.qtd+' '+it.unidade),
-            col4:it.col4, col5:col5, val:sub};
-  });
+  var linhas = (p.itens||[]).map(_linhaComprovante); // formato atual do cadastro (o pedido gravado não muda)
   _qrPayloadAtual = null;
   _gerarImagem('TALÃO DE PEDIDO / '+p.num, linhas, p.num, function(blob){
     if(!blob){ _toast('Erro ao gerar imagem.'); return; }
@@ -14966,12 +14961,7 @@ function _atualizarPreviewPedido(p){
   if(!img) return;
   img.style.opacity = '0';
   if(loading){ loading.style.display='block'; loading.textContent='Gerando pré-visualização...'; }
-  var linhas = (p.itens||[]).map(function(it){
-    var sub = it.sub || (it.qtd * it.preco) || 0;
-    var col5 = it.col5 || ('R$ '+_fmt(sub));
-    return {col1:it.col1||it.data, col2:it.nome||it.col2, col3:it.col3||(it.qtd+' '+it.unidade),
-            col4:it.col4, col5:col5, val:sub};
-  });
+  var linhas = (p.itens||[]).map(_linhaComprovante); // formato atual do cadastro (o pedido gravado não muda)
   _qrPayloadAtual = null;
   var opcoesExtra = p.pago ? { pago:true, dataQuit: p.dataQuit || new Date().toLocaleString('pt-BR'), clientePago: p.cliente||'' } : null;
   _gerarImagem('TALÃO DE PEDIDO / '+p.num, linhas, p.num, function(blob){
@@ -14991,6 +14981,7 @@ function fecharModalPed(){
   document.getElementById('modal-ped').classList.remove('vis');
   _pedAtual = null;
   _navPop();
+  _corrFechou('pedido');
 }
 
 /* ---- HISTORICO DE COLETAS ---- */
@@ -15112,7 +15103,7 @@ function _gerarPDFEspelhoTela(){
     if(!r.data) return false;
     if(ano && r.data.slice(0,4)!==ano) return false;
     if(mes && r.data.slice(5,7)!==mes) return false;
-    if(itemFiltro && !(r.itens||[]).some(function(it){ return it.nome===itemFiltro && (!setorFiltro || (it.setor||'')===setorFiltro); })) return false;
+    if(itemFiltro && !(r.itens||[]).some(function(it){ return (it.nome===itemFiltro || _nomeRelatorio(it)===itemFiltro) && (!setorFiltro || (it.setor||'')===setorFiltro); })) return false;
     return true;
   });
   registros.sort(function(a,b){
@@ -15156,11 +15147,11 @@ function _gerarPDFEspelhoTela(){
     // Mesmo agrupamento usado na tela "Totalização por item"
     var totais = {};
     registros.forEach(function(r){
-      var itensUsar = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && it.nome!==itemFiltro) return false; return true; });
+      var itensUsar = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false; return true; });
       itensUsar.forEach(function(it){
         var s = it.setor||'Outros';
         if(!totais[s]) totais[s] = {};
-        var k = it.nome;
+        var k = _nomeRelatorio(it);
         if(it.tipo==='Inventario') return; // contagem: entra no balanço pelo ajuste
         if(!totais[s][k]) totais[s][k] = {entrada:0, saida:0, temTipo:false, unid:_unidRelatorio(it)};
         var qtdNum = Number(it.qtd)||0;
@@ -15226,7 +15217,7 @@ function _gerarPDFEspelhoTela(){
     // Mesmo agrupamento usado na tela "Registros detalhados"
     var MESES_ABR = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
     registros.forEach(function(r){
-      var itensVisiveis = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && it.nome!==itemFiltro) return false; return true; });
+      var itensVisiveis = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false; return true; });
       if(!itensVisiveis.length) return;
       novaPaginaSeNecessario(14 + itensVisiveis.length*5.5);
 
@@ -15255,7 +15246,7 @@ function _gerarPDFEspelhoTela(){
       itensVisiveis.forEach(function(it){
         if(novaPaginaSeNecessario(10)){ _pdfCabCols(doc, margin+2, y, colsD); y += 5.5; doc.setFontSize(9); }
         var cor = CORES_PDF[it.setor] || [0,0,0];
-        var nomeExib = setorFiltro ? it.nome : it.setor+' - '+it.nome;
+        var nomeExib = setorFiltro ? _nomeRelatorio(it) : it.setor+' - '+_nomeRelatorio(it);
         var extra = [it.forn||'', it.preco?'R$ '+_fmt(it.preco):''].filter(Boolean).join(' · ');
         var qTxt = (it.tipo==='Saida'?'-':'')+_pdfQtd(it.qtd);
         _pdfLinhaCols(doc, margin+2, y, colsD, [qTxt, it.unid||'', nomeExib, extra], [{bold:true, cor: it.tipo==='Saida'?[192,57,43]:cor}, {}, {}, {cor:[110,110,110]}]);
@@ -15471,7 +15462,7 @@ function _gerarRelatorioProducaoMensal(){
       if(it.tipo==='Inventario') return;
       movs.push({
         data: r.data, coletor: r.coletor||'', obs: it.obs||'',
-        chave: chaveItem(it.nome), nome: (it.nome||'').trim(), unid: (it.unid||'').trim(),
+        chave: chaveItem(_nomeRelatorio(it)), nome: (_nomeRelatorio(it)||'').trim(), unid: (it.unid||'').trim(),
         qtd: parseFloat(it.qtd)||0,
         tipo: (setor==='Perda') ? 'Saida' : 'Entrada',
         origem: setor
@@ -15804,8 +15795,8 @@ function _gerarRelatorioEstoqueMensal(){
         data: r.data,
         coletor: r.coletor||'',
         obs: it.obs||'',
-        chave: chaveItem(it.nome),
-        nome: (it.nome||'').trim(),
+        chave: chaveItem(_nomeRelatorio(it)),
+        nome: (_nomeRelatorio(it)||'').trim(),
         unid: normalizarUnidade(_unidRelatorio(it)),
         qtd: parseFloat(it.qtd)||0,
         tipo: it.tipo
@@ -16129,16 +16120,16 @@ function _gerarRelatorioPDF(setorLabel, anoFiltro, mesFiltro){
       qtdRegistros++;
       doc.text(mostrarTipo && r.mov ? dataFmt+' '+r.mov : dataFmt, colX.data, y);
       doc.text(String(r.coletor||'-').slice(0,mostrarTipo?12:14), colX.coletor, y);
-      doc.text(String(it.nome||'').slice(0,mostrarTipo?22:26), colX.item, y);
+      doc.text(String(_nomeRelatorio(it)||'').slice(0,mostrarTipo?22:26), colX.item, y);
       if(mostrarTipo) doc.text(it.tipo==='Saida' ? 'Saida' : (it.tipo==='Inventario' ? 'Inventario' : 'Entrada'), colX.tipo, y);
       doc.text(String(it.qtd), colX.qtd, y);
       doc.text(String(it.unid||'').slice(0,mostrarTipo?12:13), colX.unid, y);
       doc.text(String(it.obs||'').slice(0,mostrarTipo?12:18), colX.obs, y);
       y += 5;
-      var chave = (it.setor||'-')+'|'+(it.nome||'-')+'|'+_unidRelatorio(it);
+      var chave = (it.setor||'-')+'|'+(_nomeRelatorio(it)||'-')+'|'+_unidRelatorio(it);
       totaisPorItem[chave] = (totaisPorItem[chave]||0) + (parseFloat(it.qtd)||0);
       if(mostrarTipo){
-        var chaveBal = (it.nome||'-')+'|'+_unidRelatorio(it);
+        var chaveBal = (_nomeRelatorio(it)||'-')+'|'+_unidRelatorio(it);
         if(!balancoEstoque[chaveBal]) balancoEstoque[chaveBal] = {entrada:0, saida:0};
         if(it.tipo==='Saida') balancoEstoque[chaveBal].saida += (parseFloat(it.qtd)||0);
         else balancoEstoque[chaveBal].entrada += (parseFloat(it.qtd)||0);
@@ -16287,6 +16278,7 @@ function _atualizarBtnHistColetaTodos(){
 function fecharHistColeta(){
   document.getElementById('modal-hcol').classList.remove('vis');
   _navPop();
+  _corrFechou('coleta');
 }
 
 function renderHistColeta(){
@@ -16306,7 +16298,7 @@ function renderHistColeta(){
     if(ano && r.data.slice(0,4)!==ano) return false;
     if(mes && r.data.slice(5,7)!==mes) return false;
     if(setor && !(r.itens||[]).some(function(it){ return (it.setor||'')===setor; })) return false;
-    if(item && !(r.itens||[]).some(function(it){ return it.nome===item && (!setor || (it.setor||'')===setor); })) return false;
+    if(item && !(r.itens||[]).some(function(it){ return (it.nome===item || _nomeRelatorio(it)===item) && (!setor || (it.setor||'')===setor); })) return false;
     return true;
   });
 
@@ -16346,13 +16338,13 @@ function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFilt
     var dtFmt = dt ? dt.getDate().toString().padStart(2,'0')+' '+MESES[dt.getMonth()]+' '+dt.getFullYear() : '—';
     var itensUsar = (r.itens||[]).filter(function(it){
       if(setorFiltro && (it.setor||'')!==setorFiltro) return false;
-      if(itemFiltro && it.nome!==itemFiltro) return false;
+      if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false;
       return true;
     });
     itensUsar.forEach(function(it){
       var s = it.setor||'Outros';
       if(!totais[s]) totais[s] = {};
-      var k = it.nome;
+      var k = _nomeRelatorio(it);
       if(it.tipo==='Inventario') return; // contagem: entra no balanço pelo ajuste
       if(!totais[s][k]) totais[s][k] = {entrada:0, saida:0, temTipo:false, unid:_unidRelatorio(it), registros:[]};
       var qtdNum = Number(it.qtd)||0;
@@ -16525,7 +16517,7 @@ function _hcolAtualizarTotal(registros, setor, item){
   (registros||[]).forEach(function(r){
     (r.itens||[]).forEach(function(it){
       if((it.setor||'')!=='Estoque') return;
-      if(item && it.nome!==item) return;
+      if(item && it.nome!==item && _nomeRelatorio(it)!==item) return;
       var v = _hcolValorItem(it);
       if(it.tipo==='Saida') sai += v; else if(it.tipo==='Entrada') ent += v; else outros += v;
     });
@@ -16585,7 +16577,7 @@ function _renderHistColetaDetalhe(body, registros, setorFiltro, itemFiltro){
     // Filtrar itens pelo setor/item ativos (se houver filtro)
     var itensVisiveis = (r.itens||[]).filter(function(it){
       if(setorFiltro && (it.setor||'')!==setorFiltro) return false;
-      if(itemFiltro && it.nome!==itemFiltro) return false;
+      if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false;
       return true;
     });
     if(!itensVisiveis.length) return; // pular registro se nenhum item do setor
@@ -16625,9 +16617,9 @@ function _renderHistColetaDetalhe(body, registros, setorFiltro, itemFiltro){
       // Itens deste tipo — sem prefixo de setor quando filtrado (já é óbvio)
       itensGrupo.forEach(function(it){
         var cor = COR_SETOR[it.setor] || 'var(--vd)';
-        var nomeExib = setorFiltro ? it.nome : it.setor+' · '+it.nome;
+        var nomeExib = setorFiltro ? _nomeRelatorio(it) : it.setor+' · '+_nomeRelatorio(it);
         if(it.forn) nomeExib += ' <span style="font-weight:400;color:#999;font-size:11px">('+it.forn+')</span>';
-        var qtdExib = it.qtd+' '+it.unid+(it.preco?' · R$ '+_fmt(it.preco):'');
+        var qtdExib = it.qtd+' '+_unidRelatorio(it)+(it.preco?' · R$ '+_fmt(it.preco):'');
         html += '<div class="hcol-entrada-item">'
           +'<span style="font-size:15px;font-weight:800">'+nomeExib+'</span>'
           +'<span style="font-weight:700;color:'+cor+'">'+qtdExib+'</span>'
@@ -16811,6 +16803,29 @@ function _datasColetaItem(setorLabel, nome, maxN){
 function _linhaEditItemColeta(ri, ii, setor, nomeAtual, qtd, unidAtual, tipoAtual, fornAtual, precoAtual){
   var setorKey = _setorKeyFromLabel(setor);
   var nomes = _catalogoNomesUnicos(setorKey);
+  var notaNome = '';
+  if(nomeAtual && nomes.indexOf(nomeAtual)===-1){
+    var _gravado = nomeAtual, _nk = _sdNorm(nomeAtual);
+    // a) mesmo nome, só muda acento/maiúscula (ex.: "Coco Seco" × "Côco Seco")
+    var _eq = nomes.find(function(n){ return _sdNorm(n)===_nk; });
+    // b) produto excluído que foi unificado/restaurado em outro
+    if(!_eq){
+      var _ex = (_cadDados.produtos||[]).find(function(p){ return p._excluido && p._unificadoCom && _sdNorm(p.nome)===_nk; });
+      var _al = _ex ? (_cadDados.produtos||[]).find(function(p){ return p.id===_ex._unificadoCom && !p._excluido; }) : null;
+      if(_al && nomes.indexOf(_al.nome)>-1) _eq = _al.nome;
+    }
+    if(_eq){
+      nomeAtual = _eq;
+      notaNome = '📌 Gravado como "'+_esc(_gravado)+'" — é o "'+_esc(_eq)+'" do cadastro. Nos relatórios já conta como "'+_esc(_eq)+'"; não é preciso alterar este registro.';
+    } else {
+      var _sug = _pedProdCanonico(null, _gravado);
+      var _excl = (_cadDados.produtos||[]).some(function(p){ return p._excluido && _sdNorm(p.nome)===_nk; });
+      var _ativo = (_cadDados.produtos||[]).find(function(p){ return !p._excluido && _sdNorm(p.nome)===_nk; });
+      if(_ativo) notaNome = '⚠️ "'+_esc(_ativo.nome)+'" existe no cadastro, mas não está autorizado em '+_esc(setor)+'. Corrija o setor do item acima ou marque a aba na apresentação em Cadastros → Produtos.';
+      else if(_excl) notaNome = '⚠️ "'+_esc(_gravado)+'" foi EXCLUÍDO do cadastro. Restaure em Cadastros → Produtos → 🗑 excluídos, ou escolha outro item na lista.';
+      else notaNome = '⚠️ "'+_esc(_gravado)+'" não existe no cadastro.'+(_sug && !_sug._excluido && nomes.indexOf(_sug.nome)>-1 ? ' Sugestão: escolha "'+_esc(_sug.nome)+'" na lista.' : ' Escolha o item correto na lista.');
+    }
+  }
   var naoHabilitado = !!(nomeAtual && nomes.indexOf(nomeAtual)===-1);
   if(naoHabilitado) nomes.push(nomeAtual); // preserva o valor gravado, mas sinaliza
   var optsNome = (nomeAtual ? '' : '<option value="" selected>— Escolha o item —</option>')
@@ -16858,6 +16873,11 @@ function _linhaEditItemColeta(ri, ii, setor, nomeAtual, qtd, unidAtual, tipoAtua
       }
       // Registro sem fornecedor e o Cadastro tem a mesma unidade de 2+
       // fornecedores: não adivinha — fica "📌 Gravado" até o Admin escolher
+      if(idxMatch === -1){
+        for(var i3=0;i3<apres.length;i3++){
+          if((apres[i3].ant||[]).some(function(o){ return _slugApres(o)===sU; })){ idxMatch = i3; break; }
+        }
+      }
       if(idxMatch > -1 && !sF){
         var fornsU = {};
         apres.forEach(function(x){ if(_slugApres(x.unid) === sU && _slugApres(x.fornecedor)) fornsU[_slugApres(x.fornecedor)] = 1; });
@@ -16901,12 +16921,12 @@ function _linhaEditItemColeta(ri, ii, setor, nomeAtual, qtd, unidAtual, tipoAtua
     linhaForn = (setorKey==='estoque')
       ? '<input class="hcol-edit-inp" style="flex:1 1 100%;width:100%;margin-top:4px" type="text" placeholder="Fornecedor..." list="fornecedores-datalist" value="'+_esc(fornAtual||'')+'" id="hcol-ei-forn-'+ri+'-'+ii+'">'
       : '<input type="hidden" id="hcol-ei-forn-'+ri+'-'+ii+'" value="'+_esc(fornAtual||'')+'">';
-    if(nomeAtual){
+    if(nomeAtual && !notaNome){
       linhaForn += '<div style="font-size:11px;color:#a03030;margin-top:4px">⚠️ Sem apresentação cadastrada para este item — fornecedor/preço não ficam amarrados. <a href="javascript:void(0)" onclick="_cadAbrir()" style=\"color:#b0342a;font-weight:700;text-decoration:underline\">Abrir Cadastros → Produtos</a></div>';
     }
   }
 
-  var avisoAba = naoHabilitado
+  var avisoAba = (naoHabilitado && !notaNome)
     ? '<div style="font-size:11px;color:#a03030;margin:4px 0;font-weight:700">⚠️ '+_esc(nomeAtual)+' não está autorizado hoje na aba '+_esc(setor)+'. O registro fica como foi lançado; corrija o setor ou o item só se este lançamento estiver errado. <a href="javascript:void(0)" onclick="_cadAbrir()" style=\"color:#b0342a;font-weight:700;text-decoration:underline\">Autorizar em Cadastros → Apresentação</a></div>'
     : '';
   // O setor vem da aba e aparece no cabeçalho do item ("Item 1 · Estoque").
@@ -16923,6 +16943,7 @@ function _linhaEditItemColeta(ri, ii, setor, nomeAtual, qtd, unidAtual, tipoAtua
     +'<input class="hcol-edit-inp" style="width:70px;min-width:70px;flex:none" type="number" min="0" step="0.5" placeholder="Qtd" value="'+qtd+'" id="hcol-ei-qtd-'+ri+'-'+ii+'">'
     +'<button class="hcol-del-item" onclick="_delItemEditColeta('+ri+','+ii+')" title="Remover item">\u00d7</button>'
     +'</div>'
+    +(notaNome ? '<div style="font-size:11.5px;line-height:1.45;color:#7a3a00;background:#fdf3e2;border:1px solid #ecd4a8;border-radius:6px;padding:6px 8px;margin-top:6px">'+notaNome+'</div>' : '')
     +'<div class="hcol-item-edit-row" style="flex-wrap:wrap;margin-top:4px">'+blocoApresUnid+'</div>'
     +linhaForn
     +linhaTipo
@@ -17009,6 +17030,7 @@ function _fecharEditColeta(){
   document.getElementById('modal-edit-coleta-corpo').innerHTML = '';
   var idx = _navPilha.indexOf('modal-edit-coleta');
   if(idx >= 0){ _navPilha.splice(idx,1); history.replaceState({navSentinel:true},''); }
+  _corrFechou('coleta');
 }
 
 function _delItemEditColeta(ri, ii){
@@ -17402,12 +17424,7 @@ async function _marcarPago(){
 }
 
 function _gerarImagemComPago(p){
-  var linhas = (p.itens||[]).map(function(it){
-    var sub = it.sub || (it.qtd * it.preco) || 0;
-    return {col1:it.col1||it.data, col2:it.nome||it.col2,
-            col3:it.col3||(it.qtd+' '+it.unidade),
-            col4:it.col4, col5:it.col5||('R$ '+_fmt(sub)), val:sub};
-  });
+  var linhas = (p.itens||[]).map(_linhaComprovante); // formato atual do cadastro (o pedido gravado não muda)
   var agora = p.dataQuit || new Date().toLocaleString('pt-BR');
   _qrPayloadAtual = null;
   _gerarImagem(
@@ -17576,6 +17593,9 @@ function _pedEditResolverProd(it){
   if(it.prodId && it.prodId!=='_edit'){
     var p = lista.find(function(x){ return x.id===it.prodId; });
     if(p) return p;
+    // produto excluído que foi unificado/restaurado em outro (decisão do Admin)
+    var orig = (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; });
+    if(orig && orig._unificadoCom){ var u = lista.find(function(x){ return x.id===orig._unificadoCom; }); if(u) return u; }
   }
   var n = _sdNorm(it.nome||it.col2||'');
   return n ? (lista.find(function(x){ return _sdNorm(x.nome)===n; }) || null) : null;
@@ -17586,7 +17606,10 @@ function _pedEditResolverApres(prod, unid, apresId){
   var aps = _pedEditApres(prod);
   if(apresId){ var a = aps.find(function(x){ return x.id===apresId; }); if(a) return a; }
   var s = _slugApres(unid);
-  return s ? (aps.find(function(x){ return _slugApres(x.unid)===s; }) || null) : null;
+  if(!s) return null;
+  return aps.find(function(x){ return _slugApres(x.unid)===s; })
+      || aps.find(function(x){ return (x._unidAnteriores||[]).some(function(o){ return _slugApres(o)===s; }); })
+      || null;
 }
 /* Sugestão para item cujo produto saiu do cadastro (excluído/unificado) */
 function _pedEditSugestao(it){
@@ -18943,13 +18966,7 @@ function reemitirPedido(){
   }
   var n = _getNum();
   if(!n){ _toast('Número não configurado.'); return; }
-  var linhas = (p.itens||[]).map(function(it){
-    // col5 = subtotal; reconstroi se nao existir no registro antigo
-    var sub = it.sub || (it.qtd * it.preco) || 0;
-    var col5 = it.col5 || ('R$ '+_fmt(sub));
-    return {col1:it.col1||it.data, col2:it.nome||it.col2, col3:it.col3||(it.qtd+' '+it.unidade),
-            col4:it.col4, col5:col5, val:sub};
-  });
+  var linhas = (p.itens||[]).map(_linhaComprovante); // formato atual do cadastro (o pedido gravado não muda)
   _gerarImagem('TALÃO DE PEDIDO / '+p.num, linhas, p.num, function(blob){
     if(!blob){ _toast('Erro ao gerar imagem.'); return; }
     var file = new File([blob],'pedido-'+p.num+'.jpg',{type:'image/jpeg'});
@@ -19636,6 +19653,7 @@ function _cmpLimpar(){
   var s = document.getElementById('cmp-setor'); if(s) s.value = '';
   var dc = document.getElementById('cmp-data'); if(dc) dc.value = _dataLocalHoje();
   _cmpRender();
+  _corrFechou('compra');
 }
 function _cmpCancelarEdicao(){ _cmpLimpar(); _toast('Edição cancelada.'); }
 
@@ -19792,8 +19810,8 @@ function _cmpTotais(lista){
   var tot = {};
   lista.forEach(function(r){ (r.itens||[]).forEach(function(it){
     var _uR = _unidRelatorio(it);
-    var k = (it.nome||'')+'|'+_uR;
-    if(!tot[k]) tot[k] = {nome:it.nome, unid:_uR, qtd:0, total:0, eventos:[]};
+    var k = (_nomeRelatorio(it)||'')+'|'+_uR;
+    if(!tot[k]) tot[k] = {nome:_nomeRelatorio(it), unid:_uR, qtd:0, total:0, eventos:[]};
     tot[k].qtd += Number(it.qtd)||0; tot[k].total += Number(it.sub)||0;
     tot[k].eventos.push({dataIso:r.data, num:r.num, fornecedor:r.fornecedor, setor:r.setor, responsavel:r.responsavel, qtd:it.qtd, unid:it.unid, preco:it.preco, sub:it.sub});
   }); });
@@ -20113,7 +20131,7 @@ function _sdAvisosHtml(ano, mes, setor, limiteIso){
   var esc = function(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;'); };
   var lk = 'style="color:#b0342a;font-weight:700;text-decoration:underline"';
   var linhas = lista.slice(0,8).map(function(a){
-    var abrir = a.ts ? (a.origem==='Pedido' ? '_abrirPedidoPorTs('+a.ts+')' : '_abrirEditColetaPorTs('+a.ts+')') : '';
+    var abrir = a.ts ? (a.origem==='Pedido' ? '_corrAbrir(\'pedido\','+a.ts+')' : '_corrAbrir(\'coleta\','+a.ts+')') : '';
     return '• '+a.data.split('-').reverse().join('/')+' · '+esc(a.rotulo||a.origem)+' · <strong>'+esc(a.nome)+'</strong> — '+esc(a.motivo)
       +(abrir ? ' · <a href="javascript:void(0)" onclick="'+abrir+'" '+lk+'>abrir e corrigir</a>' : '');
   });
@@ -20350,20 +20368,9 @@ function _resopToggleDet(chave){
 }
 /* Links de "corrigir" para itens com dado faltante (sem preço/valor) —
    fecham o RESOP e abrem a tela/registro exato onde o dado é preenchido. */
-function _resopIrCorrigirCompra(ts){
-  _janelaFechar('jan-resop');
-  trocarAba('compras');
-  _cmpEditar(ts);
-  _toast('Complete o preço do item e salve a compra.');
-}
-function _resopIrCorrigirPerda(ts){
-  _janelaFechar('jan-resop');
-  _abrirEditColetaPorTs(ts);
-}
-function _resopIrCorrigirPedido(ts){
-  _janelaFechar('jan-resop');
-  _abrirPedidoPorTs(ts);
-}
+function _resopIrCorrigirCompra(ts){ _corrAbrir('compra', ts); }
+function _resopIrCorrigirPerda(ts){ _corrAbrir('coleta', ts); }
+function _resopIrCorrigirPedido(ts){ _corrAbrir('pedido', ts); }
 function _resopTogglePerdas(chk){
   _resopIncluirPerdas = !!chk.checked;
   _resopAtualizarTela();
@@ -20917,7 +20924,7 @@ async function _loteRemoverBaixa(ts, n){
 function _loteIrResop(){ _janelaFechar('jan-lotes'); _resopAbrir(); }
 function _loteToggle(ts){ _loteDetAberto[ts] = !_loteDetAberto[ts]; _loteAtualizarTela(); }
 function _loteToggleTodos(){ _loteMostrarTodos = !_loteMostrarTodos; _loteAtualizarTela(); }
-function _loteIrCompra(ts){ _janelaFechar('jan-lotes'); try{ trocarAba('compras'); setTimeout(function(){ try{ _cmpEditar(ts); }catch(e){} }, 150); }catch(e){} }
+function _loteIrCompra(ts){ _corrAbrir('compra', ts, 'jan-lotes'); }
 
 /* ── Tela ── */
 var _LOTE_COR = [null,'#b9770e','#2e7d4f','#6b4fa0'];
@@ -21845,6 +21852,94 @@ function _abrirPedidoPorTs(ts){
   document.getElementById('modal-ped').classList.add('vis');
   _navPush('modal-ped');
 }
+/* ═══ CORRIGIR A PARTIR DE UMA TELA DE DIVERGÊNCIAS ═══════════════════
+   Toda divergência apontada (Verificação de dados, Enquadrar, RESOP, Lotes,
+   avisos do balanço) abre o próprio documento — coleta, pedido, compra ou
+   produto — já no modo de edição. Ao salvar ou fechar o editor, o app volta
+   sozinho para a MESMA tela de divergências, recalculada e na mesma
+   posição, para seguir corrigindo a próxima. */
+var _corrRet = null;
+var _CORR_TELAS = {
+  'jan-ver':   function(){ _verAbrir(); },
+  'jan-enq':   function(){ _enqAbrir(); },
+  'jan-resop': function(){ _resopAbrir(); },
+  'jan-lotes': function(){ _loteAbrir(); }
+};
+function _corrJanelaAberta(){
+  var ids = Object.keys(_CORR_TELAS);
+  for(var i=0;i<ids.length;i++){ var el = document.getElementById(ids[i]); if(el && el.classList.contains('vis')) return ids[i]; }
+  return '';
+}
+async function _corrAbrir(tipo, ref, origem){
+  if(origem === undefined || origem === null) origem = _corrJanelaAberta();
+  var corpo = origem ? document.getElementById(origem+'-body') : null;
+  var cad = document.getElementById('cad-tela'), hcol = document.getElementById('modal-hcol');
+  var r = _corrRet = {tipo:tipo, ref:ref, origem:origem, rolagem:(corpo ? corpo.scrollTop : 0),
+    cadAntes:!!(cad && cad.classList.contains('vis')), hcolAntes:!!(hcol && hcol.classList.contains('vis')),
+    aba:(typeof _navAbaAtual==='function' ? _navAbaAtual() : ''), aberto:false};
+  if(origem) _janelaFechar(origem);
+  var ok = false;
+  try{
+    if(tipo==='pedido'){
+      _abrirPedidoPorTs(ref);
+      ok = document.getElementById('modal-ped').classList.contains('vis');
+      if(ok){
+        try{ await _abrirEditPedido(); }catch(e){}
+        var ef = document.getElementById('mp-edit-form');
+        if(ef && ef.style.display!=='none') setTimeout(function(){ try{ ef.scrollIntoView({behavior:'smooth', block:'start'}); }catch(e){} }, 150);
+      }
+    } else if(tipo==='compra'){
+      if(!_cmpCarregar().some(function(x){ return x.ts===ref; })){ _toast('Compra não encontrada.'); }
+      else {
+        if(r.cadAntes) cad.classList.remove('vis');
+        _janelaFechar('jan-resop'); _janelaFechar('jan-lotes');
+        trocarAba('compras'); _cmpEditar(ref);
+        try{ window.scrollTo(0,0); }catch(e){}
+        ok = !!_cmpEditTs;
+      }
+    } else if(tipo==='produto'){
+      if(!r.cadAntes) await _cadAbrir();
+      var bt = document.querySelector('.cad-aba[onclick*="\'produtos\'"]');
+      if(bt) _cadTrocaAba('produtos', bt);
+      var ip = (_cadDados.produtos||[]).findIndex(function(p){ return p.id===ref; });
+      if(ip >= 0){ _cadEditar('produtos', ip); ok = true;
+        setTimeout(function(){ var fm = document.getElementById('cad-form-produtos'); if(fm) try{ fm.scrollIntoView({behavior:'smooth', block:'start'}); }catch(e){} }, 150); }
+      else _toast('Produto não encontrado no cadastro.');
+    } else {
+      var rc = _carregarHistColetaRaw().find(function(x){ return x.ts===ref; });
+      if(!rc || rc._excluido){ _toast('Registro não encontrado (pode ter sido excluído).'); }
+      else { _abrirEditColetaPorTs(ref); ok = true; }
+    }
+  }catch(e){ console.warn('_corrAbrir:', e); }
+  if(!ok){ _corrRet = null; setTimeout(function(){ _corrVoltar(r); }, 600); return; }
+  r.aberto = true;
+  if(origem) _toast('Corrija e salve — ao fechar, você volta para a lista de divergências.');
+}
+/* Chamado pelos editores quando fecham (salvando ou cancelando) */
+function _corrFechou(tipo){
+  var r = _corrRet;
+  if(!r || !r.aberto || r.tipo!==tipo) return;
+  _corrRet = null;
+  setTimeout(function(){ _corrVoltar(r); }, 250);
+}
+function _corrVoltar(r){
+  try{
+    if(r.tipo==='coleta' && !r.hcolAntes){ var h = document.getElementById('modal-hcol'); if(h && h.classList.contains('vis')) fecharHistColeta(); }
+    if(r.tipo==='compra'){
+      if(r.aba && r.aba!=='compras') trocarAba(r.aba);
+      if(r.cadAntes){ var c = document.getElementById('cad-tela'); if(c) c.classList.add('vis'); }
+    }
+    if(r.tipo==='produto' && !r.cadAntes){ var c2 = document.getElementById('cad-tela'); if(c2 && c2.classList.contains('vis')) _cadFechar(); }
+    if(r.cadAntes){ try{ _enqAtualizarBotao(); }catch(e){} }
+    var fn = _CORR_TELAS[r.origem];
+    if(fn){
+      fn();
+      var corpo = document.getElementById(r.origem+'-body');
+      if(corpo) setTimeout(function(){ corpo.scrollTop = r.rolagem||0; }, 30);
+    }
+  }catch(e){ console.warn('_corrVoltar:', e); }
+}
+
 function _verAbrir(){
   var col = _carregarHistColeta(), ped = _carregarHist();
   var prods = (_cadDados.produtos||[]).filter(function(p){ return !p._excluido; });
@@ -21852,8 +21947,10 @@ function _verAbrir(){
   var grupos = [];
   function grupo(titulo, dica, linhas){ if(linhas.length) grupos.push({titulo:titulo, dica:dica, linhas:linhas}); }
   var fd = function(d){ return d ? d.split('-').reverse().join('/') : '—'; };
-  var btnCol = function(ts){ return '<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_abrirEditColetaPorTs('+ts+')">Abrir</button>'; };
-  var btnPed = function(ts){ return '<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_abrirPedidoPorTs('+ts+')">Abrir</button>'; };
+  var btnCol = function(ts){ return '<button class="ver-btn" onclick="_corrAbrir(\'coleta\','+ts+',\'jan-ver\')">Abrir e corrigir</button>'; };
+  var btnPed = function(ts){ return '<button class="ver-btn" onclick="_corrAbrir(\'pedido\','+ts+',\'jan-ver\')">Abrir e corrigir</button>'; };
+  var btnCmp = function(ts){ return '<button class="ver-btn" onclick="_corrAbrir(\'compra\','+ts+',\'jan-ver\')">Abrir e corrigir</button>'; };
+  var btnProd = function(id){ return '<button class="ver-btn" onclick="_corrAbrir(\'produto\',\''+String(id).replace(/'/g,'')+'\',\'jan-ver\')">Abrir e corrigir</button>'; };
   var btnCad = '<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_cadAbrir()">Cadastros</button>';
 
   // Coletas
@@ -21904,21 +22001,21 @@ function _verAbrir(){
   prods.forEach(function(p){
     var vig = _apresVigentes(p);
     var av = vig.some(function(a){ return _apresHabilitadaNaAba(p, a, 'Aviario'); }), ca = vig.some(function(a){ return _apresHabilitadaNaAba(p, a, 'Campo'); });
-    if(av && ca) avCa.push('<strong>'+_escH(p.nome)+'</strong> '+btnCad);
-    vig.forEach(function(a){ if(a.fornecedor && !fornCad[_sdNorm(a.fornecedor)]) fornFora.push('<strong>'+_escH(p.nome)+'</strong> / '+_escH(a.unid)+' → '+_escH(a.fornecedor)+' '+btnCad); });
+    if(av && ca) avCa.push('<strong>'+_escH(p.nome)+'</strong> '+btnProd(p.id));
+    vig.forEach(function(a){ if(a.fornecedor && !fornCad[_sdNorm(a.fornecedor)]) fornFora.push('<strong>'+_escH(p.nome)+'</strong> / '+_escH(a.unid)+' → '+_escH(a.fornecedor)+' '+btnProd(p.id)); });
   });
   grupo('Produtos autorizados em Aviário E em Campo', 'A saída de Perda/Pedidos vai para o setor onde o item é mais coletado. Se for de um setor só, desmarque o outro.', avCa);
   grupo('Apresentações com fornecedor fora do cadastro', 'Cadastre o fornecedor para ele aparecer na aba Compras.', fornFora);
 
   // Compras
   var semEnt = [];
-  _cmpCarregar().forEach(function(c){ if(!col.some(function(r){ return r.compraTs===c.ts; })) semEnt.push((c.num||'')+' · '+fd(c.data)+' — sem Entrada no Estoque (abra e salve de novo) <button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_resopIrCorrigirCompra('+c.ts+')">Abrir</button>'); });
+  _cmpCarregar().forEach(function(c){ if(!col.some(function(r){ return r.compraTs===c.ts; })) semEnt.push((c.num||'')+' · '+fd(c.data)+' — sem Entrada no Estoque (abra e salve de novo) '+btnCmp(c.ts)); });
   grupo('Compras sem entrada no Estoque', '', semEnt);
 
   // Valores que faltam (alimentam o RESOP e o custo de produção)
   var cmpSemPreco = [], perSemPreco = [], pedSemValor = [], lotesAvisos = [];
   (_cmpCarregarRaw()||[]).forEach(function(c){ if(c._excluido) return; (c.itens||[]).forEach(function(it){
-    if(!(Number(it.preco)>0)) cmpSemPreco.push((c.num||'')+' · '+fd(c.data)+' · <strong>'+_escH(it.nome)+'</strong> '+'<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_resopIrCorrigirCompra('+c.ts+')">Corrigir</button>');
+    if(!(Number(it.preco)>0)) cmpSemPreco.push((c.num||'')+' · '+fd(c.data)+' · <strong>'+_escH(it.nome)+'</strong> '+btnCmp(c.ts));
   }); });
   col.forEach(function(r){ (r.itens||[]).forEach(function(it){
     if(it.setor==='Perda' && !(Number(it.preco)>0)) perSemPreco.push(fd(r.data)+' · <strong>'+_escH(it.nome)+'</strong> ('+_escH(String(it.qtd))+' '+_escH(it.unid||'')+') '+btnCol(r.ts));
@@ -21927,7 +22024,7 @@ function _verAbrir(){
   _loteCarregar().forEach(function(l){
     var b = _loteBase(l);
     if(!l.manual && !b.compraOk) lotesAvisos.push(_escH(l.num)+' · '+_escH(l.nomePinto)+' — a compra de origem foi excluída (usando dados guardados) <button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_loteAbrir()">Lotes</button>');
-    if(!(b.custo>0)) lotesAvisos.push(_escH(l.num)+' · '+_escH(l.nomePinto)+' — custo de entrada zerado '+(l.manual ? '<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_loteAbrir()">Lotes</button>' : '<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_resopIrCorrigirCompra('+l.compraTs+')">Abrir compra</button>'));
+    if(!(b.custo>0)) lotesAvisos.push(_escH(l.num)+' · '+_escH(l.nomePinto)+' — custo de entrada zerado '+(l.manual ? '<button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_loteAbrir()">Lotes</button>' : btnCmp(l.compraTs)));
   });
   grupo('Compras com item sem preço', 'Sem preço o item não entra no custo (RESOP) nem no custo de produção. Abra a compra e complete o preço.', cmpSemPreco);
   grupo('Perdas sem preço', 'Cadastre o preço em Cadastros → Apresentação (é aplicado automaticamente) ou edite o registro.', perSemPreco);
@@ -21936,7 +22033,7 @@ function _verAbrir(){
 
   var total = grupos.reduce(function(s,g){ return s+g.linhas.length; },0);
   var html = total
-    ? '<div style="font-size:13px;margin-bottom:12px"><strong>'+total+'</strong> ponto(s) para revisar. Nada é corrigido automaticamente — cada registro se corrige individualmente pelo botão <strong>Abrir</strong>.</div>'
+    ? '<div style="font-size:13px;margin-bottom:12px"><strong>'+total+'</strong> ponto(s) para revisar. Nada é corrigido automaticamente — cada registro se corrige individualmente pelo botão <strong>Abrir e corrigir</strong>; ao salvar ou fechar, você volta para esta lista já atualizada.</div>'
     : '<div class="hcol-vazia">✅ Nenhuma inconsistência encontrada.</div>';
   grupos.forEach(function(g){
     html += '<div class="hcol-secao"><div style="font-weight:800;font-size:14px;margin-bottom:2px">'+g.titulo+' <span style="font-family:DM Mono,monospace;font-size:11px;color:#fff;background:#8a5a12;border-radius:10px;padding:1px 7px">'+g.linhas.length+'</span></div>'
@@ -22249,6 +22346,28 @@ function _apresDoRegistro(it){
       || vig.find(function(x){ return (x._unidAnteriores||[]).some(function(o){ return _slugApres(o)===u; }); })
       || null;
 }
+/* ── FORMATO ATUAL para relatórios e reemissão ──────────────────────────
+   O documento gravado (o que já foi enviado ao cliente) NUNCA é alterado.
+   Relatórios, totais e qualquer comprovante emitido de novo usam o nome e
+   a apresentação do CADASTRO ATUAL: produto unificado/restaurado ou com
+   grafia diferente (acento, maiúscula) aparece pelo nome do cadastro, e a
+   apresentação pelo enquadramento (ver _unidRelatorio). */
+function _nomeRelatorio(it){
+  if(!it) return '';
+  var nm = it.nome || it.col2 || '';
+  var porId = (it.prodId && it.prodId!=='_edit') ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; }) : null;
+  var p = _pedProdCanonico(porId, nm);
+  return (p && !p._excluido && p.nome) ? p.nome : nm;
+}
+/* Linha do talão/comprovante no formato atual (só exibição) */
+function _linhaComprovante(it){
+  var sub = it.sub || (it.qtd * it.preco) || 0;
+  var q = (it.qtd!=null && it.qtd!=='') ? it.qtd : (String(it.col3||'').split(' ')[0]||'');
+  var unid = _unidRelatorio(it);
+  return {col1:it.col1||it.data, col2:_nomeRelatorio(it),
+          col3:(unid && q!=='' ? (q+' '+unid) : (it.col3||(it.qtd+' '+(it.unidade||'')))),
+          col4:it.col4, col5:it.col5||('R$ '+_fmt(sub)), val:sub};
+}
 /* Unidade/apresentação usada nos RELATÓRIOS (a padronizada, se houver) */
 function _unidRelatorio(it){
   var a = _apresDoRegistro(it);
@@ -22313,12 +22432,7 @@ function _enqAbrir(){
 }
 var _enqLista = [];
 /* Abre o documento apontado no Enquadrar para conferir/corrigir */
-function _enqAbrirRef(tipo, ts){
-  _janelaFechar('jan-enq');
-  if(tipo==='pedido') _abrirPedidoPorTs(ts);
-  else if(tipo==='compra') _resopIrCorrigirCompra(ts);
-  else _abrirEditColetaPorTs(ts);
-}
+function _enqAbrirRef(tipo, ts){ _corrAbrir(tipo, ts, 'jan-enq'); }
 async function _enqSalvar(){
   var feitos = 0;
   _enqLista.forEach(function(g, i){
@@ -23757,6 +23871,7 @@ function _cadEdicaoLimpar(){
   document.querySelectorAll('[id^="cad-form-"]').forEach(function(el){
     el.innerHTML=''; el.style.display='none';
   });
+  _corrFechou('produto');
 }
 
 async function _cadSalvarItem(aba){
