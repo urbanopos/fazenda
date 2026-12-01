@@ -11703,7 +11703,7 @@ function _caInjetarMenuBtn(){
 })();
 
 var _caFP = '346cac818369';
-var _caBuild = '20261129200000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caBuild = '20261130220000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -18379,9 +18379,21 @@ function _mesclarCadastros(local, remoto){
         }
       }
     });
-    resultado[categoria] = combinado;
+    resultado[categoria] = _cadNormalizarRestaurados(combinado);
   });
   return resultado;
+}
+/* Um item com restauração MAIS NOVA que a exclusão está ativo — mesmo que
+   chegue de outro aparelho já marcado como excluído (ex.: um Admin de
+   versão antiga que reaplicou a exclusão antiga por cima da restauração).
+   Vale na carga local e em toda sincronização, em qualquer cópia. */
+function _cadNormalizarRestaurados(lista){
+  (lista||[]).forEach(function(it){
+    if(it && it._excluido && it._restauradoEm && it._restauradoEm > (it._excluidoEm||0)){
+      delete it._excluido; delete it._excluidoEm; delete it._unificadoCom;
+    }
+  });
+  return lista;
 }
 
 function _corrigirMojibakeRegistro(r){
@@ -21809,6 +21821,7 @@ async function _cadCarregar(){
     if(d.precos)      _cadDados.precos      = d.precos;
   }catch(e){}
   _apresGarantirIds(_cadDados.produtos);
+  ['produtos','clientes','fornecedores'].forEach(function(k){ _cadNormalizarRestaurados(_cadDados[k]); });
   _cadSnapAtualizar();
   _atualizarDatalistFornecedores();
 }
