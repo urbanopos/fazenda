@@ -12625,7 +12625,9 @@ function _prodVenda(){
     return !p._excluido && (p.apresentacoes||[]).some(function(a){ return _apresHabilitadaNaAba(p, a, 'Vendas'); });
   }).map(function(p){ return {id:p.id, nome:p.nome}; });
   out.sort(function(a,b){ return (a.nome||'').localeCompare(b.nome||'','pt-BR'); });
-  out.push({id:'_edit', nome:'Editavel'});
+  // Cadastro é a fonte única: sem item avulso ("Editavel") em pedido novo.
+  // Produto que falta → Cadastros → Produtos (pedidos antigos com item
+  // avulso continuam como foram emitidos).
   return out;
 }
 
@@ -14054,13 +14056,9 @@ function _atualizarSugestoesClientes(){
     var chave = nome.toLowerCase();
     if(nome && !vistos[chave]){ vistos[chave]=true; opcoes.push({id:c.id, nome:nome}); }
   });
-  // Clientes que já apareceram em pedidos anteriores mas não têm cadastro
-  // (avulsos) — usam o próprio nome como "id" por não terem outro
-  hist.forEach(function(p){
-    var nome = (p.cliente||'').trim();
-    var chave = nome.toLowerCase();
-    if(nome && !vistos[chave]){ vistos[chave]=true; opcoes.push({id:'n:'+nome, nome:nome}); }
-  });
+  // Cadastro é a fonte única: nomes antigos de pedidos que não estão no
+  // cadastro (ou foram unificados) NÃO entram na lista. Cliente novo é
+  // cadastrado ao concluir a venda ("+ Cliente novo").
   opcoes.sort(function(a,b){ return a.nome.localeCompare(b.nome,'pt-BR'); });
   var valorAtual = sel.value;
   sel.innerHTML = '<option value="">— Escolha um cliente —</option>'
@@ -14434,9 +14432,38 @@ function _toggleFiltroAberto(){
    preenchido (pedidos antigos, por exemplo): uma entrada pelo id resolvido,
    outra pelo texto digitado — mesmo sendo visualmente o mesmo nome. Com o
    nome normalizado como chave, as duas caem juntas numa única opção. */
+/* ── CADASTRO COMO FONTE ÚNICA: cliente e fornecedor ──────────────────
+   O pedido guarda o cliente como foi emitido (documento imutável). Para
+   relatórios, filtros, totais e reemissão vale o cliente do CADASTRO:
+   pelo código; se ele foi unificado, o cliente que ficou; senão, o cliente
+   ativo de mesmo nome (sem diferenciar acento/maiúscula). */
+function _clienteDoCadastro(p){
+  if(!p) return null;
+  var cs = _cadDados.clientes||[], c = null;
+  if(p.clienteId) c = cs.find(function(x){ return x.id===p.clienteId; });
+  for(var g=0; c && c._excluido && c._unificadoCom && g<5; g++){
+    var alvo = cs.find(function(x){ return x.id===c._unificadoCom; }); if(!alvo) break; c = alvo;
+  }
+  if(c && !c._excluido) return c;
+  var n = _sdNorm(c ? c.nome : p.cliente); if(!n) return null;
+  var eq = cs.find(function(x){ return !x._excluido && _sdNorm(x.nome)===n; });
+  if(eq) return eq;
+  var ex = cs.find(function(x){ return x._excluido && x._unificadoCom && _sdNorm(x.nome)===n; });
+  if(ex){ var u = cs.find(function(x){ return x.id===ex._unificadoCom && !x._excluido; }); if(u) return u; }
+  return null;
+}
 function _pedNomeCliente(p){
-  var cadastro = p.clienteId ? (_cadDados.clientes||[]).find(function(c){ return c.id===p.clienteId; }) : null;
-  return cadastro ? cadastro.nome : (p.cliente||'');
+  var c = _clienteDoCadastro(p);
+  return c ? c.nome : (p.cliente||'');
+}
+/* Fornecedor pelo cadastro (mesmo nome sem acento/maiúscula, ou a sigla) */
+function _fornNomeCadastro(nome){
+  var n = _sdNorm(nome); if(!n) return nome||'';
+  var fs = (_cadDados.fornecedores||[]).filter(function(f){ return !f._excluido; });
+  var eq = fs.find(function(f){ return _sdNorm(f.nome)===n; }); if(eq) return eq.nome;
+  var sig = n.replace(/[^a-z]/g,'');
+  var porSigla = fs.filter(function(f){ var ini = _sdNorm(f.nome).split(/\s+/).filter(function(w){ return w.length>2; }).map(function(w){ return w.charAt(0); }).join(''); return ini && ini===sig; });
+  return porSigla.length===1 ? porSigla[0].nome : nome;
 }
 function _pedChaveCliente(p){
   return 'n:' + _pedNomeCliente(p).trim().toLowerCase();
@@ -14585,7 +14612,7 @@ function _renderHPedTotal(lista, pedidos, ano, mes){
       // Cada lançamento deste item no período (para a seta ▸ abrir)
       var dataItemIso = _brParaIso(it.data||it.col1||'') || p.data || '';
       totais[chave].eventos.push({
-        dataIso: dataItemIso, num: p.num||'', cliente: p.cliente||'', pago: !!p.pago,
+        dataIso: dataItemIso, num: p.num||'', cliente: _pedNomeCliente(p)||'', pago: !!p.pago,
         qtd: qtd, unid: unid, preco: Number(it.preco)||0, sub: Number(it.sub||it.val||0)
       });
     });
@@ -14805,7 +14832,7 @@ function _gerarPdfMovimentacaoItemColeta(nomeItem){
       if(it.tipo==='Saida'){ saida += qtdNum; temTipo = true; }
       else if(it.tipo==='Entrada'){ entrada += qtdNum; temTipo = true; }
       else entrada += qtdNum;
-      registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:it.qtd, unid:it.unid||'', tipo:it.tipo||'', forn:it.forn||''});
+      registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:it.qtd, unid:it.unid||'', tipo:it.tipo||'', forn:_fornNomeCadastro(it.forn)||''});
     });
   });
   if(!registros.length){ _toast('Nenhuma movimenta\u00e7\u00e3o encontrada para "'+nomeItem+'" no per\u00edodo selecionado.'); return; }
@@ -14899,7 +14926,7 @@ function _reenviarPedidoIdx(idxFiltrado){
     } else {
       _fallbackDownload(blob,'pedido-'+p.num+'.jpg');
     }
-  }, p.cliente||'', undefined, undefined, p.data);
+  }, _pedNomeCliente(p)||'', undefined, undefined, p.data);
 }
 function _renderHPedDetalhe(lista, pedidos){
   lista.innerHTML = pedidos.map(function(p, i){
@@ -14910,7 +14937,7 @@ function _renderHPedDetalhe(lista, pedidos){
       +'<div class="hist-item-top">'
       +'<div>'
       +'<div class="hist-num">'+p.num+(p.pago?'<span class="hist-pago-badge">PAGO</span>':'')+'</div>'
-      +'<div class="hist-cli">'+(p.cliente||'(sem cliente)')+'</div>'
+      +'<div class="hist-cli">'+(_pedNomeCliente(p)||'(sem cliente)')+'</div>'
       +'<div class="hist-det">'+dtFmt+' &middot; '+nItens+' item(ns)'+(p.pago && p.dataQuit?' &middot; Pago em '+p.dataQuit.split(',')[0]:'')+'</div>'
       +'</div>'
       +'<div class="hist-tot">R$ '+_fmt(p.total)+'</div>'
@@ -14989,14 +15016,14 @@ function _atualizarPreviewPedido(p){
   if(loading){ loading.style.display='block'; loading.textContent='Gerando pré-visualização...'; }
   var linhas = (p.itens||[]).map(_linhaComprovante); // formato atual do cadastro (o pedido gravado não muda)
   _qrPayloadAtual = null;
-  var opcoesExtra = p.pago ? { pago:true, dataQuit: p.dataQuit || new Date().toLocaleString('pt-BR'), clientePago: p.cliente||'' } : null;
+  var opcoesExtra = p.pago ? { pago:true, dataQuit: p.dataQuit || new Date().toLocaleString('pt-BR'), clientePago: _pedNomeCliente(p)||'' } : null;
   _gerarImagem('TALÃO DE PEDIDO / '+p.num, linhas, p.num, function(blob){
     if(!blob){ if(loading) loading.textContent='Erro ao gerar pré-visualização.'; return; }
     if(_mpPreviewUrl) URL.revokeObjectURL(_mpPreviewUrl);
     _mpPreviewUrl = URL.createObjectURL(blob);
     img.src = _mpPreviewUrl;
     img.onload = function(){ img.style.opacity='1'; if(loading) loading.style.display='none'; };
-  }, p.cliente||'', opcoesExtra, undefined, p.data);
+  }, _pedNomeCliente(p)||'', opcoesExtra, undefined, p.data);
 }
 
 function abrirModalPed(idx){
@@ -15273,7 +15300,7 @@ function _gerarPDFEspelhoTela(){
         if(novaPaginaSeNecessario(10)){ _pdfCabCols(doc, margin+2, y, colsD); y += 5.5; doc.setFontSize(9); }
         var cor = CORES_PDF[it.setor] || [0,0,0];
         var nomeExib = setorFiltro ? _nomeRelatorio(it) : it.setor+' - '+_nomeRelatorio(it);
-        var extra = [it.forn||'', it.preco?'R$ '+_fmt(it.preco):''].filter(Boolean).join(' · ');
+        var extra = [_fornNomeCadastro(it.forn)||'', it.preco?'R$ '+_fmt(it.preco):''].filter(Boolean).join(' · ');
         var qTxt = (it.tipo==='Saida'?'-':'')+_pdfQtd(it.qtd);
         _pdfLinhaCols(doc, margin+2, y, colsD, [qTxt, it.unid||'', nomeExib, extra], [{bold:true, cor: it.tipo==='Saida'?[192,57,43]:cor}, {}, {}, {cor:[110,110,110]}]);
         y += 5.5;
@@ -15410,7 +15437,7 @@ function _gerarRelatorioPedidosPDF(){
         doc.text('- PAGO', margin+largNum+4, y);
       }
       doc.setTextColor(0); doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(110);
-      doc.text('· '+(p.cliente||'(sem cliente)'), margin + doc.getTextWidth(numData) + (p.pago ? 24 : 6), y);
+      doc.text('· '+(_pedNomeCliente(p)||'(sem cliente)'), margin + doc.getTextWidth(numData) + (p.pago ? 24 : 6), y);
       doc.setTextColor(0);
       y += 5.5;
       var colsI = [{t:'Qtde',w:18},{t:'Apresentação',w:36},{t:'Descrição',w:66},{t:'Preço',w:26},{t:'Subtotal',w:28}];
@@ -16383,7 +16410,7 @@ function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFilt
       } else {
         totais[s][k].entrada += qtdNum; // sem tipo (Aviario/Perda/Campo) — soma normalmente
       }
-      totais[s][k].registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:it.qtd, unid:it.unid||'', tipo:it.tipo||'', forn:it.forn||''});
+      totais[s][k].registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:it.qtd, unid:it.unid||'', tipo:it.tipo||'', forn:_fornNomeCadastro(it.forn)||''});
     });
   });
 
@@ -16644,7 +16671,7 @@ function _renderHistColetaDetalhe(body, registros, setorFiltro, itemFiltro){
       itensGrupo.forEach(function(it){
         var cor = COR_SETOR[it.setor] || 'var(--vd)';
         var nomeExib = setorFiltro ? _nomeRelatorio(it) : it.setor+' · '+_nomeRelatorio(it);
-        if(it.forn) nomeExib += ' <span style="font-weight:400;color:#999;font-size:11px">('+it.forn+')</span>';
+        if(it.forn) nomeExib += ' <span style="font-weight:400;color:#999;font-size:11px">('+_fornNomeCadastro(it.forn)+')</span>';
         var qtdExib = it.qtd+' '+_unidRelatorio(it)+(it.preco?' · R$ '+_fmt(it.preco):'');
         html += '<div class="hcol-entrada-item">'
           +'<span style="font-size:15px;font-weight:800">'+nomeExib+'</span>'
@@ -17469,7 +17496,7 @@ function _gerarImagemComPago(p){
       }
     },
     null, // clienteOpt — passado via opcoesExtra
-    { pago: true, dataQuit: agora, clientePago: p.cliente||'' },
+    { pago: true, dataQuit: agora, clientePago: _pedNomeCliente(p)||'' },
     undefined,
     p.data
   );
@@ -18732,6 +18759,42 @@ async function _corrGeralAplicar(){
         log.push(g.prod.nome+': "'+g.unid+'" enquadrado em "'+alvo.unid+'" ('+g.n+' registro(s), '+regra+')');
       }
     });
+    // R5 — produto ATIVO que virou cópia de outro (mesmo nome de outro ativo)
+    //      mas cujos pedidos foram todos lançados com outro nome que existe ativo:
+    //      volta a ser uma cópia do produto certo (ex.: código antigo de Ovos
+    //      gravado por engano com os dados de "Manga").
+    var refsPorProd = {};
+    _carregarHist().forEach(function(p){ (p.itens||[]).forEach(function(it){
+      if(!it.prodId || it.prodId==='_edit') return;
+      var r = refsPorProd[it.prodId] = refsPorProd[it.prodId] || {n:0, nomes:{}};
+      r.n++; var nn = _sdNorm(it.nome||it.col2||''); r.nomes[nn] = (r.nomes[nn]||0)+1;
+    }); });
+    ps.forEach(function(x){
+      if(!x || x._excluido) return;
+      var r = refsPorProd[x.id]; if(!r || r.n < 3) return;
+      var dom = Object.keys(r.nomes).sort(function(a,b){ return r.nomes[b]-r.nomes[a]; })[0];
+      if(!dom || dom===_sdNorm(x.nome) || r.nomes[dom] < 0.8*r.n) return;
+      var duplicado = ps.some(function(w){ return w!==x && !w._excluido && _sdNorm(w.nome)===_sdNorm(x.nome); });
+      var certo = ps.find(function(z){ return z!==x && !z._excluido && _sdNorm(z.nome)===dom; });
+      if(!duplicado || !certo) return;
+      log.push('Produto "'+x.nome+'" (código '+x.id+') era na verdade "'+certo.nome+'" ('+r.nomes[dom]+' itens de pedido): religado a "'+certo.nome+'"');
+      x._nomeGravadoPorEngano = x.nome; x.nome = certo.nome;
+      x._excluido = true; x._excluidoEm = agora; x._unificadoCom = certo.id; x._editadoEm = agora; delete x._restauradoEm; mudouCad = true;
+    });
+    // R6 — cópia excluída ligada a produto de OUTRO nome, havendo um ativo com
+    //      o próprio nome dela: religa ao de mesmo nome
+    ps.forEach(function(x){
+      if(!x || !x._excluido || !x._unificadoCom) return;
+      var t = ps.find(function(z){ return z.id===x._unificadoCom; });
+      if(!t || _sdNorm(t.nome)===_sdNorm(x.nome)) return;
+      var mesmo = ps.find(function(z){ return z!==x && !z._excluido && _sdNorm(z.nome)===_sdNorm(x.nome); });
+      if(!mesmo) return;
+      // os pedidos desta cópia dizem que ela é o produto ao qual já está ligada? então está certo
+      var rr = refsPorProd[x.id];
+      if(rr && rr.n >= 3 && (rr.nomes[_sdNorm(t.nome)]||0) >= 0.8*rr.n) return;
+      log.push('Cópia de "'+x.nome+'" estava ligada a "'+t.nome+'": religada a "'+mesmo.nome+'"');
+      x._unificadoCom = mesmo.id; x._editadoEm = agora; mudouCad = true;
+    });
     if(mudouCad){ _apresGarantirIds(_cadDados.produtos); await _cadSalvar(); }
     if(log.length){
       try{ localStorage.setItem('fsj_corr_geral_log', JSON.stringify({em:agora, itens:log})); }catch(e){}
@@ -19159,7 +19222,7 @@ function reemitirPedido(){
     } else {
       _fallbackDownload(blob,'pedido-'+p.num+'.jpg');
     }
-  }, p.cliente||'', undefined, undefined, p.data);
+  }, _pedNomeCliente(p)||'', undefined, undefined, p.data);
 }
 
 /* ---- BLOQUEIO ---- */
@@ -19677,7 +19740,7 @@ function _cafAplicarDadosQR(cnpjFmt, cnpjDigits, nomeApi, enderecoApi){
     else { nfBtn.style.display = 'none'; }
   }
 
-  var editandoId = (typeof _cadEditIdx==='number' && _cadEditIdx>=0 && _cadDados.fornecedores) ? (_cadDados.fornecedores[_cadEditIdx]||{}).id : null;
+  var editandoId = (typeof _cadEditIdx==='number' && _cadEditIdx>=0 && _cadDados.fornecedores) ? (_cadDados.fornecedores[_cadIdxAtual('fornecedores')]||{}).id : null;
   var duplicado = (_cadDados.fornecedores||[]).find(function(f){
     return !f._excluido && f.id!==editandoId && (f.cnpj||'').replace(/\D/g,'')===cnpjDigits;
   });
@@ -20028,7 +20091,7 @@ function _cmpRenderHist(){
       h += '<div class="hcol-entrada">'
         +'<div class="hcol-entrada-hd"><span class="hcol-entrada-data">'+_cmpDataFmt(r.data)+' · '+_escH(r.num||'')+' · '+_escH(_cmpSetorTxt(r.setor))+'</span>'
         +'<span class="hcol-entrada-col">'+_escH(r.responsavel||'')+'</span></div>'
-        +'<div style="font-family:DM Mono,monospace;font-size:11px;color:var(--mu);margin-bottom:6px">Fornecedor: <strong style="color:var(--tx)">'+_escH(r.fornecedor||'—')+'</strong></div>'
+        +'<div style="font-family:DM Mono,monospace;font-size:11px;color:var(--mu);margin-bottom:6px">Fornecedor: <strong style="color:var(--tx)">'+_escH(_fornNomeCadastro(r.fornecedor)||'—')+'</strong></div>'
         +(r.itens||[]).map(function(it){
           return '<div class="hcol-entrada-item" style="display:flex;justify-content:space-between;gap:8px;padding:3px 0">'
             +'<span style="font-weight:800">'+_escH(it.nome)+'</span>'
@@ -20105,7 +20168,7 @@ function _cmpPdf(){
     colunas = [{t:'Data',x:0},{t:'Compra',x:0},{t:'Qtde',x:0},{t:'Apresentação',x:0,max:30},{t:'Descrição',x:0,max:40},{t:'Preço',x:0},{t:'Total',x:0},{t:'Fornecedor',x:0,max:30}];
     linhas = [];
     lista.slice().reverse().forEach(function(r){ (r.itens||[]).forEach(function(it){
-      linhas.push([_cmpDataFmt(r.data), r.num||'', _fmtNum(it.qtd), it.unid||'', it.nome, 'R$ '+_fmt(it.preco), 'R$ '+_fmt(it.sub), r.fornecedor||'']);
+      linhas.push([_cmpDataFmt(r.data), r.num||'', _fmtNum(it.qtd), it.unid||'', it.nome, 'R$ '+_fmt(it.preco), 'R$ '+_fmt(it.sub), _fornNomeCadastro(r.fornecedor)||'']);
     }); });
   }
   _pdfTabelaItem('Histórico de Compras', _cmpPeriodoLabel()+' · '+lista.length+' compra(s) · '+(visao==='total'?'Totalização por item':'Compras detalhadas'),
@@ -20488,9 +20551,9 @@ function _resopDadosPeriodo(periodoSel){
   (_carregarHist()||[]).forEach(function(p){
     var valor = _resopValorPedido(p);
     if(p.pago){
-      if(_resopPeriodoDeDataQuit(p) === periodoSel) pedidosRecebidos.push({ts:p.ts, num:p.num||'', cliente:p.cliente||'', valor:valor, status:'Pago', incompleto: !(valor>0)});
+      if(_resopPeriodoDeDataQuit(p) === periodoSel) pedidosRecebidos.push({ts:p.ts, num:p.num||'', cliente:_pedNomeCliente(p)||'', valor:valor, status:'Pago', incompleto: !(valor>0)});
     } else {
-      if((p.data||'').slice(0,7) === periodoSel) pedidosAReceber.push({ts:p.ts, num:p.num||'', cliente:p.cliente||'', valor:valor, status:'A receber', incompleto: !(valor>0)});
+      if((p.data||'').slice(0,7) === periodoSel) pedidosAReceber.push({ts:p.ts, num:p.num||'', cliente:_pedNomeCliente(p)||'', valor:valor, status:'A receber', incompleto: !(valor>0)});
     }
   });
   var recebido = pedidosRecebidos.reduce(function(s,x){ return s+x.valor; },0);
@@ -22300,6 +22363,17 @@ var _cadDados = {
 
 var _cadAbaAtual = 'produtos';
 var _cadEditIdx  = -1;  // -1 = novo, >= 0 = edição
+var _cadEditId   = null; // código do item em edição (a posição na lista pode mudar com a sincronização)
+/* Posição ATUAL do item em edição, achada pelo código */
+function _cadIdxAtual(aba){
+  if(_cadEditIdx < 0) return -1;
+  if(_cadEditId){ var i = (_cadDados[aba]||[]).findIndex(function(x){ return x && x.id===_cadEditId; }); return i; }
+  return _cadEditIdx;
+}
+function _cadIdxPorId(aba, id){
+  if(typeof id === 'number') return id;
+  return (_cadDados[aba]||[]).findIndex(function(x){ return x && String(x.id)===String(id); });
+}
 
 /* ── Persistência ── */
 async function _cadCarregar(){
@@ -22379,9 +22453,7 @@ async function _cadSalvar(){
 async function _cadGarantirCliente(nome){
   nome = (nome||'').trim();
   if(!nome) return null;
-  var existente = (_cadDados.clientes||[]).find(function(c){
-    return (c.nome||'').trim().toLowerCase() === nome.toLowerCase();
-  });
+  var existente = _clienteDoCadastro({cliente:nome});
   if(existente) return existente.id;
   var novoId = 'c_'+Date.now();
   _cadDados.clientes.push({ id:novoId, nome:nome, contato:'', obs:'' });
@@ -22924,7 +22996,8 @@ function _cadMarcarUnificacao(idx, marcado){
 async function _cadUnificarSelecionados(){
   if(_cadSelecionadosUnificacao.length < 2) return;
   var aba = _cadAbaUnificacao;
-  var selecionados = _cadSelecionadosUnificacao.map(function(i){ return _cadDados[aba][i]; });
+  var selecionados = _cadSelecionadosUnificacao.map(function(i){ return _cadDados[aba][_cadIdxPorId(aba, i)]; }).filter(Boolean);
+  if(selecionados.length < 2){ _toast('Seleção não encontrada — marque de novo.'); return; }
   var nomes = selecionados.map(function(p){ return p.nome; });
   var sobrevivente = selecionados[0];
   var idsRemovidos = selecionados.slice(1).map(function(p){ return p.id; });
@@ -23154,10 +23227,11 @@ function _cadRenderAba(aba){
     if(aba==='fornecedores')det = [it.cnpj, it.contato, it.endereco].filter(Boolean).join(' · ') || it.obs || '';
 
     if((aba==='produtos' || aba==='clientes') && _cadModoUnificacao && _cadAbaUnificacao===aba){
-      var marcado = _cadSelecionadosUnificacao.indexOf(idx)>-1;
+      var _uid = it.id || idx;
+      var marcado = _cadSelecionadosUnificacao.indexOf(_uid)>-1;
       return '<div class="cad-item" style="'+(marcado?'background:#fff3d6;':'')+'">'
         +'<label style="display:flex;align-items:center;gap:10px;flex:1;cursor:pointer">'
-        +'<input type="checkbox" '+(marcado?'checked':'')+' onchange="_cadMarcarUnificacao('+idx+',this.checked)" style="width:20px;height:20px">'
+        +'<input type="checkbox" '+(marcado?'checked':'')+' onchange="_cadMarcarUnificacao('+(it.id ? '\''+String(it.id).replace(/'/g,'')+'\'' : idx)+',this.checked)" style="width:20px;height:20px">'
         +'<div class="cad-item-info">'
         +'<div class="cad-item-nm">'+_escH(it.nome||'—')+'</div>'
         +(det?'<div class="cad-item-det">'+_escH(det)+'</div>':'')
@@ -23170,8 +23244,8 @@ function _cadRenderAba(aba){
       +(det?'<div class="cad-item-det">'+_escH(det)+'</div>':'')
       +'</div>'
       +'<div class="cad-item-btns">'
-      +'<button class="cad-btn-ed" onclick="_cadEditar(\''+aba+'\','+idx+')" title="Editar">\u270e</button>'
-      +'<button class="cad-btn-rm" onclick="_cadRemover(\''+aba+'\','+idx+')" title="Remover">\u00d7</button>'
+      +'<button class="cad-btn-ed" onclick="_cadEditar(\''+aba+'\','+(it.id ? '\''+String(it.id).replace(/'/g,'')+'\'' : idx)+')" title="Editar">\u270e</button>'
+      +'<button class="cad-btn-rm" onclick="_cadRemover(\''+aba+'\','+(it.id ? '\''+String(it.id).replace(/'/g,'')+'\'' : idx)+')" title="Remover">\u00d7</button>'
       +'</div></div>';
   }), _barraExcl);
 }
@@ -23258,7 +23332,7 @@ function _cadExcluidosAbrir(aba){
     return '<div style="border:1.5px solid #d8cba6;border-radius:10px;padding:8px 10px;margin-bottom:8px;background:#fffdf8;display:flex;gap:10px;align-items:center">'
       +'<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:14px">'+_escH(nm)+'</div>'
       +'<div style="font-size:11px;color:#6b6b60;margin-top:2px">'+det+'</div>'+aviso+'</div>'
-      +'<button type="button" onclick="_cadRestaurar(\''+aba+'\','+p.idx+')" style="padding:8px 12px;border:0;border-radius:8px;background:#1a8f4a;color:#fff;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap">↩ Restaurar</button></div>';
+      +'<button type="button" onclick="_cadRestaurar(\''+aba+'\',\''+String(p.it.id).replace(/'/g,'')+'\')" style="padding:8px 12px;border:0;border-radius:8px;background:#1a8f4a;color:#fff;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap">↩ Restaurar</button></div>';
   }).join('');
   _janelaAbrir('jan-cad-excl', '🗑 Excluídos — '+({produtos:'Produtos',clientes:'Clientes',fornecedores:'Fornecedores'}[aba]||aba), lista.length+' item(ns)', h);
 }
@@ -23273,6 +23347,7 @@ function _cadRestaurarItem(it){
   }
 }
 async function _cadRestaurar(aba, idx){
+  idx = _cadIdxPorId(aba, idx);
   var it = (_cadDados[aba]||[])[idx]; if(!it || !it._excluido) return;
   if(!confirm('Restaurar "'+(it.nome||it.prodNome)+'"?\n\nEle volta a aparecer em Cadastros e nas listas das abas, em todos os aparelhos.')) return;
   _cadRestaurarItem(it);
@@ -23294,7 +23369,9 @@ function _cadNovoForm(aba){
 }
 
 function _cadEditar(aba, idx){
+  idx = _cadIdxPorId(aba, idx); if(idx < 0){ _toast('Item não encontrado.'); return; }
   _cadEditIdx = idx;
+  _cadEditId = ((_cadDados[aba]||[])[idx]||{}).id || null;
   _cadMostrarForm(aba, (_cadDados[aba]||[])[idx]);
 }
 
@@ -24118,7 +24195,7 @@ function _cadPrecoApresChange(){
 }
 
 function _cadEdicaoLimpar(){
-  _cadEditIdx = -1;
+  _cadEditIdx = -1; _cadEditId = null;
   document.querySelectorAll('[id^="cad-form-"]').forEach(function(el){
     el.innerHTML=''; el.style.display='none';
   });
@@ -24232,7 +24309,7 @@ async function _cadSalvarItem(aba){
   var avisoCnpjDuplicado = '';
   if(aba==='fornecedores' && item.cnpj){
     var cnpjDigitos = item.cnpj.replace(/\D/g,'');
-    var idAtual = _cadEditIdx>=0 ? (_cadDados[aba][_cadEditIdx]||{}).id : null;
+    var idAtual = _cadEditIdx>=0 ? (_cadDados[aba][_cadIdxAtual(aba)]||{}).id : null;
     var dup = (_cadDados.fornecedores||[]).find(function(f){
       return !f._excluido && f.id!==idAtual && (f.cnpj||'').replace(/\D/g,'')===cnpjDigitos;
     });
@@ -24273,8 +24350,10 @@ async function _cadSalvarItem(aba){
   if(!item){
     // já gravado acima (restauração)
   } else if(_cadEditIdx >= 0){
-    item.id = (_cadDados[aba][_cadEditIdx]||{}).id || item.id;
-    _cadDados[aba][_cadEditIdx] = item;
+    var _ixA = _cadIdxAtual(aba);
+    if(_ixA < 0){ _toast('O item em edição não foi encontrado (a lista mudou). Nada foi gravado — abra de novo.'); return; }
+    item.id = (_cadDados[aba][_ixA]||{}).id || item.id;
+    _cadDados[aba][_ixA] = item;
   } else {
     _cadDados[aba].push(item);
   }
@@ -24286,7 +24365,8 @@ async function _cadSalvarItem(aba){
 }
 
 async function _cadRemover(aba, idx){
-  if(!confirm('Remover este item?')) return;
+  idx = _cadIdxPorId(aba, idx); if(idx < 0){ _toast('Item não encontrado.'); return; }
+  if(!confirm('Remover "'+((_cadDados[aba][idx]||{}).nome||'este item')+'"?')) return;
   // Exclusão lógica — nunca some de vez, pra não "ressuscitar" numa
   // sincronização com outro aparelho que ainda não recebeu a remoção.
   if(_cadDados[aba][idx]){
