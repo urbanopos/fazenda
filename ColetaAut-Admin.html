@@ -11702,8 +11702,8 @@ function _caInjetarMenuBtn(){
     .catch(function(e){ console.log('SW:', e.message); });
 })();
 
-var _caFP = '346cac818369';
-var _caBuild = '20261201080000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caFP = '3b5000413851';
+var _caBuild = '20261201110000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -11718,7 +11718,10 @@ function _caVerificarAtualizacao(manual){
   .then(function(r){ return r.text(); })
   .then(function(html){
     var m = html.match(/var _caFP = '([a-f0-9]+)'/) || html.match(/var FP = '([a-f0-9]+)'/);
-    if(m && m[1] && m[1] !== _caFP){
+    var mb = html.match(/var _caBuild = '(\d{14})'/);
+    // versão nova = carimbo de build mais recente (ou impressão digital diferente)
+    var novaVersao = (mb && mb[1] && typeof _caBuild!=='undefined') ? (mb[1] > _caBuild) : (m && m[1] && m[1] !== _caFP);
+    if(novaVersao){
       _toast('🔄 Nova versão encontrada! Atualizando...');
       setTimeout(function(){ location.replace(url + '?_upd=' + Date.now()); }, 1200);
     } else if(manual){
@@ -17462,8 +17465,8 @@ function _pedEditResolverProd(it){
   var _peloNome = _nGrav ? lista.find(function(x){ return _sdNorm(x.nome)===_nGrav; }) : null;
   if(it.prodId && it.prodId!=='_edit'){
     var p = lista.find(function(x){ return x.id===it.prodId; });
-    if(p && _peloNome && p!==_peloNome && _sdNorm(p.nome)!==_nGrav && _nGrav.indexOf(_sdNorm(p.nome)+' ')!==0) return _peloNome;
-    if(p) return p;
+    if(p && _peloNome && p!==_peloNome && _sdNorm(p.nome)!==_nGrav && _nGrav.indexOf(_sdNorm(p.nome)+' ')!==0) p = _peloNome;
+    if(p){ var _pu = _prodPelaUnidade(p, _pedEditUnidGravada ? _pedEditUnidGravada(it) : (it.unidade||it.unid||'')); return (_pu && lista.indexOf(_pu)>-1) ? _pu : p; }
     // produto excluído que foi unificado/restaurado em outro (decisão do Admin)
     var orig = (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; });
     if(orig && orig._unificadoCom){ var u = lista.find(function(x){ return x.id===orig._unificadoCom; }); if(u) return u; }
@@ -22360,7 +22363,50 @@ function _prodDoRegistro(it){
   if(!it) return null;
   var nm = it.nome||it.col2||'';
   var porId = (it.prodId && it.prodId!=='_edit') ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; }) : null;
-  return _prodPeloDocumento(_pedProdCanonico(porId, nm), nm);
+  return _prodPelaUnidade(_prodPeloDocumento(_pedProdCanonico(porId, nm), nm), _unidGravada(it));
+}
+/* A apresentação gravada também identifica o produto: "Bandeja c/30 ovos"
+   nunca é Manga. Se o produto resolvido NÃO tem apresentação compatível com a
+   unidade gravada e existe UM único produto ativo que tem (pela unidade, por
+   uma unidade antiga enquadrada, ou porque a unidade cita o nome dele — ex.:
+   "ovos"), os relatórios usam esse produto. O documento não é alterado. */
+var _UNID_GENERICAS = {unid:1,unida:1,unidade:1,unidades:1,bandeja:1,bandejas:1,caixa:1,caixas:1,saco:1,sacos:1,duzia:1,duzias:1,kilo:1,quilo:1,litro:1,litros:1,
+  macho:1,machos:1,femea:1,femeas:1,viva:1,vivo:1,vivas:1,vivos:1,abatida:1,abatido:1,abatidas:1,abatidos:1,animal:1,granel:1,pacote:1,fardo:1,arroba:1,peca:1,pecas:1,
+  ralado:1,descascado:1,inteiro:1,inteira:1,maco:1,molho:1,cacho:1,penca:1};
+function _unidCompativel(prod, su){
+  var vig = _apresVigentes(prod);
+  if(vig.some(function(a){ return _slugApres(a.unid)===su || (a._unidAnteriores||[]).some(function(o){ return _slugApres(o)===su; }); })) return true;
+  return !!_apresPorEmbalagem(prod, vig, su.replace(/-/g,' '));
+}
+/* Mesma EMBALAGEM escrita de outro jeito: "Bandeja c/30 ovos", "Bandejas c/30
+   ovos", "Bandeja c/ 30 ovos" = "Bandeja c/30 Unid." do produto Ovos (ignora
+   plural, a palavra da unidade e o nome do produto). Só com UMA candidata. */
+function _chaveEmb(t, prod){
+  var w = prod ? (_sdNorm(prod.nome||'').split(/\s+/)[0]||'').replace(/s$/,'') : '';
+  return _sdNorm(t||'').split(/[^a-z0-9]+/).map(function(x){ return x.replace(/s$/,''); })
+    .filter(function(x){ return x && !/^(unid|unida|unidade|und|un)$/.test(x) && x!==w; }).join('-');
+}
+function _apresPorEmbalagem(prod, vig, unid){
+  var k = _chaveEmb(unid, prod); if(!k || !/[a-z]{3}/.test(k)) return null;
+  var c = vig.filter(function(a){ return _chaveEmb(a.unid, prod)===k || (a._unidAnteriores||[]).some(function(o){ return _chaveEmb(o, prod)===k; }); });
+  return c.length===1 ? c[0] : null;
+}
+function _prodPelaUnidade(p, unid){
+  var su = _slugApres(unid||''); if(!su) return p;
+  if(p && !p._excluido && (_unidCompativel(p, su) || _apresPorQualificador(p, _apresVigentes(p), (p.nome||'')+' '+unid))) return p;
+  var toks = _sdNorm(unid).split(/[^a-z0-9]+/).filter(function(t){ return t.length>=3 && !/^\d/.test(t) && !_UNID_GENERICAS[t]; });
+  var sing = function(t){ return t.replace(/s$/,''); };
+  var ativos = (_cadDados.produtos||[]).filter(function(x){ return !x._excluido; });
+  // 1º: a unidade cita o nome do produto ("Bandeja c/30 ovos" → Ovos de Capoeira)
+  var porNome = toks.length ? ativos.filter(function(x){
+    var w = _sdNorm(x.nome||'').split(/\s+/)[0]||''; return w.length>=3 && toks.some(function(t){ return sing(t)===sing(w); });
+  }) : [];
+  if(porNome.length===1 && porNome[0]!==p) return porNome[0];
+  if(porNome.length) return p;
+  // 2º: embalagem com tamanho (ex.: "Bandeja c/30") que só UM produto ativo tem
+  if(!/\d/.test(su)) return p;
+  var porUnid = ativos.filter(function(x){ return _unidCompativel(x, su); });
+  return (porUnid.length===1 && porUnid[0]!==p) ? porUnid[0] : p;
 }
 /* O documento já emitido é a verdade sobre O QUE foi vendido/coletado.
    Se o código gravado leva hoje a um produto de nome diferente (ex.: código
@@ -22387,6 +22433,7 @@ function _apresDoRegistro(it){
   return vig.find(function(x){ return _slugApres(x.unid)===u; })
       || vig.find(function(x){ return (x._unidAnteriores||[]).some(function(o){ return _slugApres(o)===u; }); })
       || _apresPorQualificador(prod, vig, (it.nome||it.col2||'')+' '+_unidGravada(it))
+      || _apresPorEmbalagem(prod, vig, _unidGravada(it))
       || null;
 }
 /* "Galinha Viva · unid", "Frango Abatido · Unid." — o próprio documento diz
@@ -24512,6 +24559,8 @@ async function _cadInit(){
 #sl-ov{position:fixed;inset:0;z-index:2147483000;background:rgba(28,46,34,.55);display:flex;flex-direction:column;justify-content:flex-end;-webkit-tap-highlight-color:transparent}
 #sl-ov.sl-pop{background:rgba(28,46,34,.18);display:block}
 #sl-bx:focus{outline:none}
+.sl-hd{display:none!important} /* sem cabeçalho (pedido do Admin, 01/12) */
+.sl-bu{border-top:2px solid var(--ac,#b8943f)}
 #sl-bx{background:#fff;border-radius:16px 16px 0 0;overflow:hidden;display:flex;flex-direction:column;width:100%;max-width:560px;margin:0 auto;max-height:80vh;max-height:80dvh;box-shadow:0 -4px 24px rgba(0,0,0,.18);padding-bottom:env(safe-area-inset-bottom)}
 #sl-ov.sl-pop #sl-bx{position:absolute;margin:0;border-radius:10px;max-height:60vh;box-shadow:0 8px 28px rgba(28,46,34,.28);padding-bottom:0}
 .sl-hd{display:flex;align-items:center;gap:12px;padding:12px 14px 10px;background:var(--pnl,#e9f4ec);border-bottom:2px solid var(--ac,#b8943f);flex-shrink:0}
@@ -24607,7 +24656,7 @@ async function _cadInit(){
     var bx=ov.querySelector('#sl-bx');
     if(!ehPop){ bx.style.left=bx.style.top=bx.style.width=''; return; }
     var r=alvo.getBoundingClientRect(), W=window.innerWidth, H=window.innerHeight;
-    var w=Math.min(Math.max(r.width,280),420,W-16);
+    var w=Math.min(Math.max(r.width,280),560,W-16);
     var left=Math.min(Math.max(8,r.left),W-w-8);
     bx.style.width=w+'px'; bx.style.left=left+'px';
     var abaixo=H-r.bottom-8, acima=r.top-8, alt=Math.min(bx.scrollHeight, H*0.6);
