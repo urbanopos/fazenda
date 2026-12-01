@@ -11888,7 +11888,7 @@ function _caInjetarMenuBtn(){
 })();
 
 var _caFP = 'b1d279032bbf';
-var _caBuild = '20261201060000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caBuild = '20261201080000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -14591,9 +14591,7 @@ function _renderHPedTotal(lista, pedidos, ano, mes){
   var totais = {}; // {chave: {nomeExibicao, qtd, unid, total}}
   pedidos.forEach(function(p){
     (p.itens||[]).forEach(function(it){
-      var prod = _pedProdCanonico((it.prodId && it.prodId!=='_edit')
-        ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; })
-        : null, it.nome||it.col2||''); // unificados/excluídos somam no produto que ficou
+      var prod = _prodDoRegistro(it); // unificados/excluídos somam no produto que ficou; o nome gravado no pedido prevalece
       // Agrupa por produto + apresentação normalizada (sem distinção de maiúsculas/
       // acentos/espaços). Preço NÃO entra na chave — varia com o tempo e não deve
       // separar linhas do mesmo produto/apresentação.
@@ -14607,7 +14605,7 @@ function _renderHPedTotal(lista, pedidos, ano, mes){
       var qtd = parseFloat(partes[0])||Number(it.qtd)||0;
       var unid = partes.slice(1).join(' ')||it.unidade||it.unid||'';
       totais[chave].qtd   += qtd;
-      if(!totais[chave].unid && unid) totais[chave].unid = unid;
+      if(!totais[chave].unid && (unidTxt||unid)) totais[chave].unid = unidTxt||unid; // apresentação do cadastro
       totais[chave].total += Number(it.sub||it.val||0);
       // Cada lançamento deste item no período (para a seta ▸ abrir)
       var dataItemIso = _brParaIso(it.data||it.col1||'') || p.data || '';
@@ -15383,9 +15381,7 @@ function _gerarRelatorioPedidosPDF(){
     var totais = {};
     filtrado.forEach(function(p){
       (p.itens||[]).forEach(function(it){
-        var prod = _pedProdCanonico((it.prodId && it.prodId!=='_edit')
-        ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; })
-        : null, it.nome||it.col2||''); // unificados/excluídos somam no produto que ficou
+        var prod = _prodDoRegistro(it); // unificados/excluídos somam no produto que ficou; o nome gravado no pedido prevalece
       // Agrupa por produto + apresentação normalizada (preço não entra na chave)
       var unidTxt = _unidRelatorio(it); // apresentação padronizada (enquadramento)
       var unidChave = _sdNorm(unidTxt) || 'unid';
@@ -15396,7 +15392,7 @@ function _gerarRelatorioPedidosPDF(){
         var qtd = parseFloat(partes[0])||Number(it.qtd)||0;
         var unid = partes.slice(1).join(' ')||it.unidade||it.unid||'';
         totais[chave].qtd += qtd;
-        if(!totais[chave].unid && unid) totais[chave].unid = unid;
+        if(!totais[chave].unid && (unidTxt||unid)) totais[chave].unid = unidTxt||unid; // apresentação do cadastro
         totais[chave].total += Number(it.sub||it.val||0);
       });
     });
@@ -17643,8 +17639,11 @@ function _pedEditProdPorId(id){
    ou, se o vínculo se perdeu, pelo MESMO nome. Nunca troca por outro nome. */
 function _pedEditResolverProd(it){
   var lista = _pedEditProdutos();
+  var _nGrav = _sdNorm(it.nome||it.col2||'');
+  var _peloNome = _nGrav ? lista.find(function(x){ return _sdNorm(x.nome)===_nGrav; }) : null;
   if(it.prodId && it.prodId!=='_edit'){
     var p = lista.find(function(x){ return x.id===it.prodId; });
+    if(p && _peloNome && p!==_peloNome && _sdNorm(p.nome)!==_nGrav && _nGrav.indexOf(_sdNorm(p.nome)+' ')!==0) return _peloNome;
     if(p) return p;
     // produto excluído que foi unificado/restaurado em outro (decisão do Admin)
     var orig = (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; });
@@ -17667,7 +17666,7 @@ function _pedEditResolverApres(prod, unid, apresId){
 /* Sugestão para item cujo produto saiu do cadastro (excluído/unificado) */
 function _pedEditSugestao(it){
   var orig = it.prodId ? (_cadDados.produtos||[]).find(function(p){ return p.id===it.prodId; }) : null;
-  var c = _pedProdCanonico(orig, it.nome||it.col2||'');
+  var c = _prodPeloDocumento(_pedProdCanonico(orig, it.nome||it.col2||''), it.nome||it.col2||'');
   return (c && !c._excluido && _pedEditApres(c).length) ? c : null;
 }
 function _pedEditUnidGravada(it){
@@ -18776,7 +18775,16 @@ async function _corrGeralAplicar(){
       if(!dom || dom===_sdNorm(x.nome) || r.nomes[dom] < 0.8*r.n) return;
       var duplicado = ps.some(function(w){ return w!==x && !w._excluido && _sdNorm(w.nome)===_sdNorm(x.nome); });
       var certo = ps.find(function(z){ return z!==x && !z._excluido && _sdNorm(z.nome)===dom; });
-      if(!duplicado || !certo) return;
+      if(!certo) return;
+      if(!duplicado){
+        // o verdadeiro "x.nome" foi unificado neste código? então volta a ser o ativo
+        var verd = ps.filter(function(w){ return w!==x && w._excluido && w._unificadoCom===x.id && _sdNorm(w.nome)===_sdNorm(x.nome); })
+          .sort(function(a,b){ return (refsPorProd[b.id]||{n:0}).n-(refsPorProd[a.id]||{n:0}).n || (b._editadoEm||0)-(a._editadoEm||0); })[0];
+        if(!verd) return;
+        delete verd._excluido; delete verd._excluidoEm; delete verd._unificadoCom; verd._restauradoEm = agora; verd._editadoEm = agora;
+        ps.forEach(function(w){ if(w!==verd && w._excluido && w._unificadoCom===x.id && _sdNorm(w.nome)===_sdNorm(verd.nome)){ w._unificadoCom = verd.id; w._editadoEm = agora; } });
+        log.push('Produto "'+verd.nome+'" (código '+verd.id+') restaurado — estava unificado no código '+x.id+', que é na verdade "'+certo.nome+'"');
+      }
       log.push('Produto "'+x.nome+'" (código '+x.id+') era na verdade "'+certo.nome+'" ('+r.nomes[dom]+' itens de pedido): religado a "'+certo.nome+'"');
       x._nomeGravadoPorEngano = x.nome; x.nome = certo.nome;
       x._excluido = true; x._excluidoEm = agora; x._unificadoCom = certo.id; x._editadoEm = agora; delete x._restauradoEm; mudouCad = true;
@@ -22630,8 +22638,23 @@ function _unidGravada(it){
   return String(it.unidade || it.unid || String(it.col3||'').split(' ').slice(1).join(' ') || '').trim();
 }
 function _prodDoRegistro(it){
+  if(!it) return null;
+  var nm = it.nome||it.col2||'';
   var porId = (it.prodId && it.prodId!=='_edit') ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; }) : null;
-  return _pedProdCanonico(porId, it.nome||it.col2||'');
+  return _prodPeloDocumento(_pedProdCanonico(porId, nm), nm);
+}
+/* O documento já emitido é a verdade sobre O QUE foi vendido/coletado.
+   Se o código gravado leva hoje a um produto de nome diferente (ex.: código
+   antigo de Ovos que foi regravado por engano como "Manga") e o nome gravado
+   no documento corresponde a outro produto ativo do cadastro, os relatórios
+   usam o produto do nome gravado. Nada é alterado no documento. */
+function _prodPeloDocumento(p, nm){
+  var nn = _sdNorm(nm||'');
+  if(!p || !nn) return p;
+  var np = _sdNorm(p.nome||'');
+  if(np===nn || nn.indexOf(np+' ')===0 || np.indexOf(nn+' ')===0) return p;
+  var pn = _pedProdCanonico(null, nm);
+  return (pn && pn!==p && !pn._excluido && _sdNorm(pn.nome)!==np) ? pn : p;
 }
 function _apresDoRegistro(it){
   var prod = _prodDoRegistro(it); if(!prod || prod._excluido) return null;
@@ -22670,8 +22693,7 @@ function _apresPorQualificador(prod, vig, texto){
 function _nomeRelatorio(it){
   if(!it) return '';
   var nm = it.nome || it.col2 || '';
-  var porId = (it.prodId && it.prodId!=='_edit') ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; }) : null;
-  var p = _pedProdCanonico(porId, nm);
+  var p = _prodDoRegistro(it);
   return (p && !p._excluido && p.nome) ? p.nome : nm;
 }
 /* Linha do talão/comprovante no formato atual (só exibição) */
