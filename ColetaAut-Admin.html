@@ -11703,7 +11703,7 @@ function _caInjetarMenuBtn(){
 })();
 
 var _caFP = '346cac818369';
-var _caBuild = '20261130220000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caBuild = '20261201060000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -24485,5 +24485,196 @@ async function _cadInit(){
 </div>
 
 <datalist id="fornecedores-datalist"></datalist>
+
+<style id="sl-css">
+#sl-ov{position:fixed;inset:0;z-index:2147483000;background:rgba(28,46,34,.55);display:flex;flex-direction:column;justify-content:flex-end;-webkit-tap-highlight-color:transparent}
+#sl-ov.sl-pop{background:rgba(28,46,34,.18);display:block}
+#sl-bx:focus{outline:none}
+#sl-bx{background:#fff;border-radius:16px 16px 0 0;overflow:hidden;display:flex;flex-direction:column;width:100%;max-width:560px;margin:0 auto;max-height:80vh;max-height:80dvh;box-shadow:0 -4px 24px rgba(0,0,0,.18);padding-bottom:env(safe-area-inset-bottom)}
+#sl-ov.sl-pop #sl-bx{position:absolute;margin:0;border-radius:10px;max-height:60vh;box-shadow:0 8px 28px rgba(28,46,34,.28);padding-bottom:0}
+.sl-hd{display:flex;align-items:center;gap:12px;padding:12px 14px 10px;background:var(--pnl,#e9f4ec);border-bottom:2px solid var(--ac,#b8943f);flex-shrink:0}
+.sl-pop .sl-hd{padding:8px 10px 7px;gap:9px}
+.sl-hd img{width:42px;height:42px;border-radius:50%;flex-shrink:0}
+.sl-pop .sl-hd img{width:30px;height:30px}
+.sl-ht{flex:1;min-width:0}
+.sl-t{font-family:'DM Serif Display',Georgia,serif;font-size:18px;color:var(--vd,#1c2e22);line-height:1.1}
+.sl-pop .sl-t{font-size:15px}
+.sl-s{font-family:'DM Mono',ui-monospace,monospace;font-size:10px;color:var(--ac,#b8943f);letter-spacing:2px;text-transform:uppercase;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sl-x{width:34px;height:34px;border-radius:10px;background:rgba(28,46,34,.08);border:none;color:var(--ac,#b8943f);font-size:18px;font-weight:700;cursor:pointer;flex-shrink:0;line-height:1}
+.sl-pop .sl-x{width:28px;height:28px;font-size:15px}
+.sl-bu{padding:8px 12px;background:var(--cr,#f5f0e8);border-bottom:1px solid var(--ce,#e8dfc8);flex-shrink:0}
+.sl-bu input{width:100%;box-sizing:border-box;height:34px;border:1px solid var(--ce,#e8dfc8);border-radius:8px;background:#fff;color:#1a1a1a;padding:0 10px;font-size:16px;font-family:inherit;outline:none}
+.sl-pop .sl-bu input{font-size:13px;height:30px}
+.sl-ls{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;flex:1 1 auto}
+.sl-it{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:38px;box-sizing:border-box;padding:7px 14px 7px 11px;font-size:15px;line-height:1.25;cursor:pointer;border-bottom:1px solid #f0ebe0;border-left:3px solid transparent;color:#1a1a1a;background:#fff;font-family:'DM Sans',system-ui,sans-serif}
+.sl-pop .sl-it{min-height:30px;padding:5px 12px 5px 9px;font-size:13px}
+.sl-it.sl-on{background:var(--pnl,#e9f4ec);color:var(--vd,#1c2e22);font-weight:600;border-left-color:var(--vc,#4a8c6f)}
+.sl-it.sl-on::after{content:'\2713';color:var(--vc,#4a8c6f);font-weight:700;font-size:17px}
+.sl-it.sl-hl{background:#f5f0e8}
+.sl-it.sl-on.sl-hl{background:#dcefe1}
+.sl-it.sl-dis{color:#b3ada2;cursor:default}
+.sl-gr{padding:8px 14px 4px;font-family:'DM Mono',ui-monospace,monospace;font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ac,#b8943f);background:#fbf8f2;border-bottom:1px solid #f0ebe0}
+.sl-vz{padding:14px;font-size:14px;color:var(--mu,#6b655b)}
+.sl-rp{display:flex;justify-content:space-between;padding:8px 14px;border-top:1px solid var(--ce,#e8dfc8);background:var(--cr,#f5f0e8);font-family:'DM Mono',ui-monospace,monospace;font-size:11px;color:var(--mu,#6b655b);flex-shrink:0}
+.sl-pop .sl-rp{padding:5px 10px;font-size:10px}
+</style>
+<script id="sl-js">
+/* Lista de seleção compacta (padrão Fazenda São José).
+   Não substitui os <select> do sistema: apenas troca a LISTA que abre ao
+   tocar/clicar. O <select> continua sendo a fonte do valor — o código lê
+   .value e recebe 'change' exatamente como antes, e as opções são lidas no
+   momento em que a lista abre (inclusões/edições no Cadastro aparecem na
+   hora). Celular/tela estreita: folha inferior; desktop: lista suspensa
+   presa ao campo. Para manter a lista nativa num campo: data-nativo. */
+(function(){
+  var ov=null, alvo=null, itens=[], hl=-1, ehPop=false, vigia=null;
+  function norm(t){ return String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(); }
+  function esc(t){ return String(t==null?'':t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  function elegivel(s){
+    return s && s.tagName==='SELECT' && !s.disabled && !s.multiple && !(s.size>1) && !s.hasAttribute('data-nativo');
+  }
+  function titulo(s){
+    var t = s.getAttribute('data-titulo') || s.getAttribute('aria-label') || '';
+    if(!t && s.id){ var l=document.querySelector('label[for="'+s.id+'"]'); if(l) t=l.textContent; }
+    if(!t){ var anc=s.parentElement;
+      for(var nv=0; nv<4 && anc && !t; nv++, anc=anc.parentElement){
+        var cs=anc.querySelectorAll('label,.cl,[class*="lbl"],[class*="-lb"]'), achou=null;
+        for(var c=0;c<cs.length;c++){ var el=cs[c]; if(el.contains(s) || el.querySelector('input,select,textarea,button')) continue; if(el.compareDocumentPosition(s) & 4) achou=el; }
+        if(achou && achou.textContent.trim().length<48) t=achou.textContent;
+      } }
+    if(!t){ var p=s.previousElementSibling; if(p && /^(LABEL|SPAN|DIV)$/.test(p.tagName) && p.textContent.trim().length<40 && !p.querySelector('input,select,button')) t=p.textContent; }
+    if(!t && s.title) t=s.title;
+    if(!t){ var o0=s.options[0]; if(o0 && o0.value==='' ) t=o0.textContent; }
+    t=String(t||'').replace(/[—–:*]/g,' ').replace(/\s+/g,' ').trim();
+    return t || 'Selecione';
+  }
+  function montar(){
+    itens=[]; var html='', grAtual=null;
+    Array.prototype.forEach.call(alvo.options, function(o,i){
+      if(o.hidden || o.style.display==='none') return;
+      var g = o.parentNode && o.parentNode.tagName==='OPTGROUP' ? o.parentNode : null;
+      if(g!==grAtual){ grAtual=g; if(g) html+='<div class="sl-gr" data-g="1">'+esc(g.label)+'</div>'; }
+      var dis = o.disabled || (g && g.disabled);
+      itens.push({i:i, txt:o.textContent, n:norm(o.textContent), dis:dis});
+      html+='<div class="sl-it'+(i===alvo.selectedIndex?' sl-on':'')+(dis?' sl-dis':'')+'" data-i="'+i+'" role="option">'+esc(o.textContent)+'</div>';
+    });
+    var ls=ov.querySelector('.sl-ls'); ls.innerHTML=html||'<div class="sl-vz">Nenhum item.</div>';
+    ov.querySelector('.sl-bu').style.display = itens.length>8 ? '' : 'none';
+    filtrar('');
+  }
+  function filtrar(q){
+    q=norm(q); var vis=0, ls=ov.querySelector('.sl-ls');
+    Array.prototype.forEach.call(ls.querySelectorAll('.sl-it'), function(el){
+      var ok = !q || norm(el.textContent).indexOf(q)>-1; el.style.display=ok?'':'none'; if(ok) vis++;
+    });
+    Array.prototype.forEach.call(ls.querySelectorAll('.sl-gr'), function(g){
+      var n=g.nextElementSibling, tem=false; while(n && !n.classList.contains('sl-gr')){ if(n.style.display!=='none') tem=true; n=n.nextElementSibling; }
+      g.style.display=tem?'':'none';
+    });
+    var vz=ls.querySelector('.sl-vz.sl-f'); if(vz) vz.remove();
+    if(!vis && itens.length){ var d=document.createElement('div'); d.className='sl-vz sl-f'; d.textContent='Nenhum item encontrado.'; ls.appendChild(d); }
+    ov.querySelector('.sl-ct').textContent = vis+(vis===1?' item':' itens');
+    marcar(-1);
+  }
+  function visiveis(){ return Array.prototype.filter.call(ov.querySelectorAll('.sl-it'), function(el){ return el.style.display!=='none' && !el.classList.contains('sl-dis'); }); }
+  function marcar(k){
+    var v=visiveis(); ov.querySelectorAll('.sl-hl').forEach(function(e){ e.classList.remove('sl-hl'); });
+    hl=k; if(k>=0 && v[k]){ v[k].classList.add('sl-hl'); v[k].scrollIntoView({block:'nearest'}); }
+  }
+  function posicionar(){
+    var bx=ov.querySelector('#sl-bx');
+    if(!ehPop){ bx.style.left=bx.style.top=bx.style.width=''; return; }
+    var r=alvo.getBoundingClientRect(), W=window.innerWidth, H=window.innerHeight;
+    var w=Math.min(Math.max(r.width,280),420,W-16);
+    var left=Math.min(Math.max(8,r.left),W-w-8);
+    bx.style.width=w+'px'; bx.style.left=left+'px';
+    var abaixo=H-r.bottom-8, acima=r.top-8, alt=Math.min(bx.scrollHeight, H*0.6);
+    if(abaixo>=Math.min(alt,260) || abaixo>=acima){ bx.style.top=(r.bottom+4)+'px'; bx.style.maxHeight=Math.max(160,Math.min(H*0.6,abaixo))+'px'; }
+    else { var mh=Math.max(160,Math.min(H*0.6,acima)); bx.style.maxHeight=mh+'px'; bx.style.top=Math.max(8,r.top-4-Math.min(alt,mh))+'px'; }
+  }
+  function abrir(s){
+    alvo=s;
+    ehPop = window.innerWidth>=760 && window.matchMedia && window.matchMedia('(pointer:fine)').matches;
+    if(!ov){
+      ov=document.createElement('div'); ov.id='sl-ov';
+      ov.innerHTML='<div id="sl-bx" role="listbox" tabindex="-1"><div class="sl-hd"><img alt=""><div class="sl-ht"><div class="sl-t">Fazenda São José</div><div class="sl-s"></div></div><button type="button" class="sl-x" aria-label="Fechar">✕</button></div><div class="sl-bu"><input type="search" placeholder="🔍  Buscar item" autocomplete="off" enterkeyhint="done"></div><div class="sl-ls"></div><div class="sl-rp"><span class="sl-ct"></span><span>Toque para escolher</span></div></div>';
+      document.body.appendChild(ov);
+      ov.addEventListener('mousedown',function(e){ if(e.target===ov){ e.preventDefault(); fechar(); } });
+      ov.addEventListener('click',function(e){
+        if(e.target===ov || e.target.closest('.sl-x')){ fechar(); return; }
+        var it=e.target.closest('.sl-it'); if(it && !it.classList.contains('sl-dis')) escolher(+it.getAttribute('data-i'));
+      });
+      var inp=ov.querySelector('.sl-bu input');
+      inp.addEventListener('input',function(){ filtrar(inp.value); });
+      ov.addEventListener('keydown',function(e){
+        var v=visiveis();
+        if(e.key==='Escape'){ e.preventDefault(); fechar(); }
+        else if(e.key==='ArrowDown'){ e.preventDefault(); marcar(Math.min(v.length-1,hl+1)); }
+        else if(e.key==='ArrowUp'){ e.preventDefault(); marcar(Math.max(0,hl-1)); }
+        else if(e.key==='Enter'){ e.preventDefault(); var el=v[hl>=0?hl:0]; if(el && (hl>=0 || v.length===1 || inp.value)) escolher(+el.getAttribute('data-i')); }
+      });
+      window.addEventListener('resize',function(){ if(ov && ov.style.display!=='none') posicionar(); });
+    }
+    try{ ov.querySelector('.sl-hd img').src = (window._LOGO_FSJ && _LOGO_FSJ.src) || ''; }catch(e){}
+    ov.querySelector('.sl-s').textContent = titulo(s);
+    ov.querySelector('.sl-rp span:last-child').textContent = ehPop ? 'Clique para escolher · Esc fecha' : 'Toque para escolher';
+    ov.classList.toggle('sl-pop', ehPop);
+    var inp=ov.querySelector('.sl-bu input'); inp.value='';
+    ov.style.display='';
+    montar(); posicionar();
+    var on=ov.querySelector('.sl-it.sl-on'); if(on) on.scrollIntoView({block:'center'});
+    if(ehPop){ if(itens.length>8) inp.focus(); else ov.querySelector('#sl-bx').focus({preventScroll:true}); }
+    else { try{ s.blur(); }catch(e){} }
+    clearInterval(vigia);
+    vigia=setInterval(function(){ if(alvo && !alvo.isConnected) fechar(); }, 400);
+  }
+  function fechar(){
+    clearInterval(vigia);
+    if(ov) ov.style.display='none';
+    var s=alvo; alvo=null;
+    if(s && s.isConnected && ehPop){ try{ s.focus({preventScroll:true}); }catch(e){} }
+  }
+  function escolher(i){
+    var s=alvo;
+    if(!s || !s.isConnected){ fechar(); return; }
+    var mudou = s.selectedIndex!==i;
+    s.selectedIndex=i;
+    fechar();
+    if(mudou){
+      s.dispatchEvent(new Event('input',{bubbles:true}));
+      s.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+  }
+  window._slAbrir=function(s){ if(elegivel(s)) abrir(s); };
+  window._slFechar=fechar;
+  /* Toque (celular): abre no fim do toque, sem atrapalhar a rolagem da
+     tela; cancelar o touchend impede que o Android abra também a lista nativa. */
+  var tq=null, ultToque=0;
+  document.addEventListener('touchstart',function(e){
+    var s=e.target && e.target.closest && e.target.closest('select');
+    tq = (elegivel(s) && e.touches.length===1) ? {s:s, x:e.touches[0].clientX, y:e.touches[0].clientY, mv:false} : null;
+  },{capture:true, passive:true});
+  document.addEventListener('touchmove',function(e){
+    if(tq && e.touches[0] && (Math.abs(e.touches[0].clientX-tq.x)>10 || Math.abs(e.touches[0].clientY-tq.y)>10)) tq.mv=true;
+  },{capture:true, passive:true});
+  document.addEventListener('touchend',function(e){
+    var t=tq; tq=null;
+    if(!t || t.mv || !e.cancelable) return;
+    e.preventDefault(); ultToque=Date.now(); abrir(t.s);
+  },{capture:true, passive:false});
+  document.addEventListener('mousedown',function(e){
+    var s=e.target && e.target.closest && e.target.closest('select');
+    if(!elegivel(s) || e.button!==0) return;
+    e.preventDefault();
+    if(Date.now()-ultToque<700) return;
+    abrir(s);
+  },true);
+  document.addEventListener('keydown',function(e){
+    var s=e.target;
+    if(!elegivel(s) || (ov && ov.style.display!=='none')) return;
+    if(e.key==='Enter' || e.key===' ' || e.key==='F4' || (e.altKey && (e.key==='ArrowDown'||e.key==='ArrowUp'))){ e.preventDefault(); abrir(s); }
+  },true);
+})();
+</script>
 </body>
 </html>
