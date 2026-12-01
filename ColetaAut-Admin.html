@@ -12739,7 +12739,7 @@ function _catalogoApresentacoesPara(setor, nome){
       (p.apresentacoes||[]).forEach(function(a){
         if(a._excluido) return;
         if(!_apresHabilitadaNaAba(p, a, label)) return;
-        out.push({unid:(a.unid||'').trim(), preco:Number(a.preco)||0, fornecedor:a.fornecedor||'', ant:(a._unidAnteriores||[]).slice()});
+        out.push({unid:(a.unid||'').trim(), preco:Number(a.preco)||0, precos:(Array.isArray(a.precos)?a.precos.slice():undefined), fornecedor:a.fornecedor||'', ant:(a._unidAnteriores||[]).slice()});
       });
     }
   });
@@ -12797,8 +12797,10 @@ function _aplicarApresentacaoColeta(k, a){
   var precoHid = document.getElementById('epreco-'+k);
   if(eunid) eunid.value = a.unid||'';
   if(eforn) eforn.value = a.fornecedor||'—';
-  if(precoVis) precoVis.value = a.preco ? 'R$ '+_fmt(a.preco) : '—';
-  if(precoHid) precoHid.value = a.preco||0;
+  var _dg = (document.getElementById('data-global')||{}).value || '';
+  var _pr = _precoTabela(a, _dg);
+  if(precoVis) precoVis.value = _pr ? 'R$ '+_fmt(_pr) : '—';
+  if(precoHid) precoHid.value = _pr||0;
 }
 
 function _onSelecionarItem(setor){
@@ -14024,9 +14026,23 @@ function _renderVItens(){
   _atualizarTotalV();
 }
 
+/* Preço da Tabela de Preços para o item do pedido (produto + unidade + data) */
+function _vPrecoTabela(it){
+  var prod = (_cadDados.produtos||[]).find(function(p){ return p.id===it.prodId; });
+  if(!prod || !it.unidade) return 0;
+  var aps = (prod.apresentacoes||[]).filter(function(a){ return _apresHabilitadaNaAba(prod, a, 'Vendas'); });
+  var a = aps.find(function(x){ return x.unid===it.unidade; }) || aps.find(function(x){ return _slugApres(x.unid)===_slugApres(it.unidade); });
+  return a ? _precoTabela(a, it.data) : 0;
+}
+function _vAplicarPrecoTabela(i){
+  var it = _vItens[i]; if(!it) return;
+  var p = _vPrecoTabela(it);
+  it.preco = p; it._precoAuto = true;   // o usuário pode alterar; aí deixa de ser automático
+  _calcSubV(i);
+}
 function setProdV(i,v){
   _vItens[i].prodId=v; _vItens[i].unidade=''; _vItens[i].preco=0;
-  // Preenche automaticamente a unidade a partir do cadastro; preço é informado no registro
+  // Unidade e PREÇO vêm do cadastro (Tabela de Preços, valendo na data do item)
   if(v && v!=='_edit'){
     var prod = (_cadDados.produtos||[]).find(function(p){ return p.id===v; });
     var apresVendas = (prod && prod.apresentacoes)
@@ -14037,20 +14053,24 @@ function setProdV(i,v){
     } else if(prod && prod.unid){
       _vItens[i].unidade = prod.unid;
     }
-    _calcSubV(i);
+    _vAplicarPrecoTabela(i);
   }
 }
 function setUnidV(i,v){
   _vItens[i].unidade=v;
+  _vAplicarPrecoTabela(i);
 }
-function setDataV(i,v){ _vItens[i].data=v; }
+function setDataV(i,v){
+  _vItens[i].data=v;
+  if(_vItens[i]._precoAuto){ var antes = _vItens[i].preco; _vAplicarPrecoTabela(i); if(_vItens[i].preco !== antes) try{ _renderVItens(); }catch(e){} }
+}
 function setQtdV(i,v){
   _vItens[i].qtd=parseFloat(v)||0; _calcSubV(i);
   var el=document.getElementById('vsub-'+_vItens[i].idx); if(el) el.textContent=_fmt(_vItens[i].sub);
   _atualizarTotalV();
 }
 function setPrecoV(i,v){
-  _vItens[i].preco=parseFloat(v)||0; _calcSubV(i);
+  _vItens[i].preco=parseFloat(v)||0; _vItens[i]._precoAuto=false; _calcSubV(i);
   var el=document.getElementById('vsub-'+_vItens[i].idx); if(el) el.textContent=_fmt(_vItens[i].sub);
   _atualizarTotalV();
 }
@@ -16792,7 +16812,7 @@ function _onApresEditColetaChange(ri, ii){
   var a = apres[parseInt(apresEl.value,10)];
   if(!a) return;
   if(unidHid) unidHid.value = a.unid||'';
-  if(precoHid) precoHid.value = a.preco||0;
+  if(precoHid) precoHid.value = _precoTabela(a, (document.getElementById('hcol-ei-data-'+ri)||{}).value||'');
   if(fornEl) fornEl.value = a.fornecedor||'—';
 }
 
@@ -17580,6 +17600,10 @@ function _pedEditNota(card, html){
 function _pedEditSetPreco(card, v){
   var p = _pedEditEl(card,'mpe-f-preco'); if(p) p.value = v; _recalcSubEditPed(p);
 }
+function _pedEditPrecoTabela(card, a){
+  var d = (_pedEditEl(card,'mpe-f-data')||{}).value || '';
+  return _precoTabela(a, d);
+}
 
 /* Produto escolhido → apresentações e preço vêm do Cadastro */
 function _pedEditProdChange(sel){
@@ -17625,7 +17649,7 @@ function _pedEditProdChange(sel){
   // Correção de item antigo ("📌 Gravado") ou mesma apresentação de antes:
   // o preço da venda fica como foi gravado. Troca de produto/apresentação
   // num item já do cadastro: preço vigente do Cadastro.
-  if(!eraGravado && !mesma && ap && Number(ap.preco)) _pedEditSetPreco(card, ap.preco);
+  if(!eraGravado && !mesma && ap && _pedEditPrecoTabela(card, ap)) _pedEditSetPreco(card, _pedEditPrecoTabela(card, ap));
   // Troca de nome → ao salvar, oferece corrigir o mesmo item em outros pedidos
   if(antes && _sdNorm(antes) !== _sdNorm(prod.nome)){
     _pendentesRenomePed.push({de:antes, para:prod.nome, paraId:prod.id});
@@ -17648,7 +17672,7 @@ function _pedEditApresChange(sel){
   }
   var prod = _pedEditProdPorId((_pedEditEl(card,'mpe-f-prod')||{}).value);
   var a = _pedEditApres(prod).find(function(x){ return x.id===sel.value; });
-  if(a && Number(a.preco)) _pedEditSetPreco(card, a.preco);
+  if(a && _pedEditPrecoTabela(card, a)) _pedEditSetPreco(card, _pedEditPrecoTabela(card, a));
 }
 
 function _pedEditUsarSugestao(link){
@@ -18387,6 +18411,34 @@ function _mesclarCadastros(local, remoto){
    chegue de outro aparelho já marcado como excluído (ex.: um Admin de
    versão antiga que reaplicou a exclusão antiga por cima da restauração).
    Vale na carga local e em toda sincronização, em qualquer cópia. */
+/* Produto restaurado/unificado: apresentação SEM preço herda o histórico de
+   preços da mesma apresentação numa cópia ligada a ele (_unificadoCom).
+   Só preenche o que está vazio — preço já cadastrado nunca é trocado. */
+function _cadHerdarPrecosIrmaos(){
+  var ps = _cadDados.produtos||[], mudou = false;
+  ps.forEach(function(alvo){
+    if(!alvo || alvo._excluido) return;
+    var irmaos = ps.filter(function(x){ return x && x._excluido && x._unificadoCom===alvo.id; });
+    if(!irmaos.length) return;
+    _apresVigentes(alvo).forEach(function(a){
+      if(_precosHistorico(a).length) return;
+      var nomes = [a.unid].concat(a._unidAnteriores||[]).map(_slugApres);
+      var melhor = null;
+      irmaos.forEach(function(x){ (x.apresentacoes||[]).forEach(function(b){
+        if(!nomes.some(function(n){ return n===_slugApres(b.unid) || (b._unidAnteriores||[]).some(function(o){ return _slugApres(o)===n; }); })) return;
+        var h = _precosHistorico(b); if(!h.length) return;
+        var ult = h[h.length-1].desde||'';
+        if(!melhor || ult > melhor.ult) melhor = {h:h, ult:ult};
+      }); });
+      if(melhor){
+        a.precos = melhor.h.map(function(e){ return {valor:e.valor, desde:e.desde}; });
+        a.preco = Number(melhor.h[melhor.h.length-1].valor)||0;
+        a._editadoEm = Date.now(); alvo._editadoEm = Date.now(); mudou = true;
+      }
+    });
+  });
+  return mudou;
+}
 function _cadNormalizarRestaurados(lista){
   (lista||[]).forEach(function(it){
     if(it && it._excluido && it._restauradoEm && it._restauradoEm > (it._excluidoEm||0)){
@@ -21822,6 +21874,7 @@ async function _cadCarregar(){
   }catch(e){}
   _apresGarantirIds(_cadDados.produtos);
   ['produtos','clientes','fornecedores'].forEach(function(k){ _cadNormalizarRestaurados(_cadDados[k]); });
+  try{ if(_cadHerdarPrecosIrmaos()) setTimeout(function(){ try{ _cadSalvar(); }catch(e){} }, 1500); }catch(e){}
   _cadSnapAtualizar();
   _atualizarDatalistFornecedores();
 }
@@ -22766,6 +22819,7 @@ async function _cadRestaurar(aba, idx){
   if(!confirm('Restaurar "'+(it.nome||it.prodNome)+'"?\n\nEle volta a aparecer em Cadastros e nas listas das abas, em todos os aparelhos.')) return;
   _cadRestaurarItem(it);
   _cadAbsorverIrmaos(aba, it);
+  if(aba==='produtos') try{ _cadHerdarPrecosIrmaos(); }catch(e){}
   await _cadSalvar();
   _cadRenderAba(aba);
   try{ _enqAtualizarBotao(); }catch(e){}
@@ -23504,6 +23558,13 @@ function _precoApresNaData(a, dataIso){
   var v = null;
   h.forEach(function(e){ if((e.desde||'') <= dataIso) v = Number(e.valor) || null; });
   return v;
+}
+/* Preço da TABELA DE PREÇOS para uma apresentação, valendo na data do
+   item (AAAA-MM-DD). Sem preço valendo nessa data → 0 (fica para preencher). */
+function _precoTabela(a, dataIso){
+  if(!a) return 0;
+  var v = _precoApresNaData(a, dataIso || ((typeof _dataLocalHoje==='function') ? _dataLocalHoje() : ''));
+  return Number(v) || 0;
 }
 function _cadPrecoMontarApresentacoes(dPre){
   var sel = document.getElementById('cf-prod-select');
