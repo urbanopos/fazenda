@@ -14000,9 +14000,11 @@ function _recalcularPedNumPeloHistorico(){
    do responsável continua por aparelho (identifica quem está usando). ── */
 var GH_BCK_CONFIG = 'backup/config.json';
 var CFG_ED_KEY = 'fsj_cfg_compart_ed';
+function _verOkLista(){ try{ var v = JSON.parse(localStorage.getItem('fsj_ver_ok')||'[]'); return Array.isArray(v) ? v : []; }catch(e){ return []; } }
 function _cfgCompartLocal(){
   return { vendasAtiva: localStorage.getItem(VK)==='1',
            wppNumero: (localStorage.getItem('wpp_numero')||''),
+           verOk: _verOkLista(),
            _editadoEm: parseInt(localStorage.getItem(CFG_ED_KEY)||'0',10)||0 };
 }
 function _cfgCompartMarcarEdicao(){
@@ -14013,13 +14015,17 @@ function _cfgCompartMesclar(local, remoto){
   if(!remoto || typeof remoto !== 'object') return local;
   if(_repoRemotoVence()) return remoto;
   // Só o lado local vence se foi alterado DEPOIS; no empate vale o publicado.
-  return ((local._editadoEm||0) > (remoto._editadoEm||0)) ? local : remoto;
+  var r = ((local._editadoEm||0) > (remoto._editadoEm||0)) ? local : remoto;
+  // avisos marcados como "está correto": soma dos dois lados
+  var u = {}; (local.verOk||[]).concat(remoto.verOk||[]).forEach(function(k){ u[k] = 1; });
+  return Object.assign({}, r, {verOk:Object.keys(u)});
 }
 async function _cfgCompartAplicar(c){
   try{
     localStorage.setItem(VK, c.vendasAtiva ? '1' : '0');
     if(c.wppNumero) localStorage.setItem('wpp_numero', c.wppNumero); else localStorage.removeItem('wpp_numero');
     localStorage.setItem(CFG_ED_KEY, String(c._editadoEm||0));
+    if(Array.isArray(c.verOk)) localStorage.setItem('fsj_ver_ok', JSON.stringify(c.verOk));
   }catch(e){}
   try{ _aplicarVendas(!!c.vendasAtiva); }catch(e){}
   var sp = document.getElementById('ad-num-sp');
@@ -18620,6 +18626,120 @@ function _cadHerdarPrecosIrmaos(){
   });
   return mudou;
 }
+/* ═══ CORREÇÃO AUTOMÁTICA DOS AVISOS DE CADASTRO ═══════════════════════
+   Regras determinísticas (todos os aparelhos chegam ao mesmo resultado).
+   NUNCA mexe em pedidos/comprovantes enviados ao cliente: para eles só se
+   ajusta o CADASTRO (apresentações, enquadramentos, fornecedores), que é o
+   que os relatórios usam. Coletas (registros internos) só têm a unidade
+   ajustada quando o próprio registro não diz qual é e há regra definida. */
+var _corrGeralFeito = false;
+function _levenshtein(a, b){
+  a = a||''; b = b||''; var m = [], i, j;
+  for(i=0;i<=b.length;i++) m[i] = [i];
+  for(j=0;j<=a.length;j++) m[0][j] = j;
+  for(i=1;i<=b.length;i++) for(j=1;j<=a.length;j++)
+    m[i][j] = b.charAt(i-1)===a.charAt(j-1) ? m[i-1][j-1] : Math.min(m[i-1][j-1]+1, m[i][j-1]+1, m[i-1][j]+1);
+  return m[b.length][a.length];
+}
+async function _corrGeralAplicar(){
+  if(_corrGeralFeito) return; _corrGeralFeito = true;
+  var log = [], agora = Date.now(), hoje = (typeof _dataLocalHoje==='function') ? _dataLocalHoje() : new Date().toISOString().slice(0,10);
+  var mudouCad = false, mudouCol = false;
+  var ps = _cadDados.produtos||[];
+  try{
+    // R1 — Galinha: apresentação de animal vivo (decisão do Admin, 30/11)
+    var gal = ps.find(function(p){ return !p._excluido && _sdNorm(p.nome)==='galinha'; });
+    if(gal && !_apresVigentes(gal).some(function(a){ return /viv/.test(_sdNorm(a.unid)); })){
+      var ja = (gal.apresentacoes||[]).find(function(a){ return a.id==='auto-galinha-viva'; });
+      if(ja){ delete ja._excluido; delete ja._excluidoEm; ja._editadoEm = agora; }
+      else (gal.apresentacoes = gal.apresentacoes||[]).push({id:'auto-galinha-viva', unid:'Animal vivo Unid.', emb:'Animal vivo', um:'Unid.',
+        abas:['Aviario','Perda','Vendas'], fornecedor:'Fazenda São José', preco:50, precos:[{valor:50, desde:hoje}], _criadoEm:agora, _editadoEm:agora});
+      gal._editadoEm = agora; mudouCad = true; log.push('Galinha: criada a apresentação "Animal vivo Unid." (R$ 50)');
+    }
+    // R2 — fornecedores das apresentações que não estão no cadastro
+    var forn = _cadDados.fornecedores = _cadDados.fornecedores||[];
+    var fornAtivos = function(){ return forn.filter(function(f){ return !f._excluido; }); };
+    var iniciais = function(n){ return _sdNorm(n).split(/\s+/).filter(function(w){ return w.length>2; }).map(function(w){ return w.charAt(0); }).join(''); };
+    ps.forEach(function(p){ if(p._excluido) return; _apresVigentes(p).forEach(function(a){
+      var fn = (a.fornecedor||'').trim(); if(!fn) return;
+      if(fornAtivos().some(function(f){ return _sdNorm(f.nome)===_sdNorm(fn); })) return;
+      var porSigla = fornAtivos().filter(function(f){ return iniciais(f.nome) && iniciais(f.nome)===_sdNorm(fn).replace(/[^a-z]/g,''); });
+      if(porSigla.length===1){
+        var novo = porSigla[0].nome;
+        if(_sdNorm(p.fornecedor||'')===_sdNorm(fn)) p.fornecedor = novo;
+        a.fornecedor = novo; a._editadoEm = agora; p._editadoEm = agora; mudouCad = true;
+        log.push(p.nome+' / '+a.unid+': fornecedor "'+fn+'" → "'+novo+'"');
+      } else {
+        var fid = 'f-auto-'+_sdNorm(fn).replace(/[^a-z0-9]+/g,'-');
+        var ex = forn.find(function(f){ return f.id===fid; });
+        if(ex){ delete ex._excluido; delete ex._excluidoEm; ex._editadoEm = agora; }
+        else forn.push({id:fid, nome:fn, contato:'', obs:'Cadastrado automaticamente (usado na apresentação '+p.nome+' / '+a.unid+')', _editadoEm:agora});
+        mudouCad = true; log.push('Fornecedor "'+fn+'" cadastrado');
+      }
+    }); });
+    // R3 — coletas (internas) com unidade sem qualificador em produto que tem
+    //      vivo E abatido: Aviário = abatido, Perda = vivo (decisão do Admin)
+    var cols = _carregarHistColetaRaw();
+    cols.forEach(function(r){
+      if(!r || r._excluido || r.origem==='inventario') return;
+      var mudouR = false;
+      (r.itens||[]).forEach(function(it){
+        if(_sdBaseUnid(it.unid)!=='unid' || /\d/.test(it.unid||'')) return;
+        if(it.setor!=='Aviario' && it.setor!=='Perda') return;
+        var prod = _prodDoRegistro(it); if(!prod || prod._excluido) return;
+        if(_apresDoRegistro(it)) return;
+        var vig = _apresVigentes(prod);
+        var viv = vig.filter(function(a){ return /viv/.test(_sdNorm(a.unid)); }), abat = vig.filter(function(a){ return /abat/.test(_sdNorm(a.unid)); });
+        if(viv.length!==1 || abat.length!==1) return;
+        var alvo = it.setor==='Perda' ? viv[0] : abat[0];
+        log.push('Coleta '+(r.data||'').split('-').reverse().join('/')+' · '+it.setor+' · '+it.nome+': "'+it.unid+'" → "'+alvo.unid+'"');
+        it.unid = alvo.unid; mudouR = true;
+      });
+      // linhas com quantidade zero num movimento com outros itens
+      var antes = (r.itens||[]).length;
+      if(antes > 1){
+        var fic = r.itens.filter(function(it){ return it.tipo==='Inventario' || Number(it.qtd)!==0; });
+        if(fic.length && fic.length < antes){ log.push('Movimento '+(r.mov||'')+' '+(r.data||'').split('-').reverse().join('/')+': '+(antes-fic.length)+' linha(s) com quantidade 0 removida(s)'); r.itens = fic; mudouR = true; }
+      }
+      if(mudouR){ r._editadoEm = agora; mudouCol = true; }
+    });
+    if(mudouCol){ var _jc = JSON.stringify(cols); try{ localStorage.setItem(CK, _jc); }catch(e){} if(_caOpfs) _caOpfsSalvar(FSJ_COLETAS, _jc); setTimeout(function(){ _sincronizarRegistrosGitHub(); }, 800); }
+    // R4 — enquadramento automático do que é inequívoco
+    var setoresDe = {};
+    _carregarHistColeta().forEach(function(r){ (r.itens||[]).forEach(function(it){
+      var prod = _prodDoRegistro(it); if(!prod) return;
+      var k = prod.id+'|'+_slugApres(it.unid); (setoresDe[k] = setoresDe[k]||{})[it.setor] = 1;
+    }); });
+    _enqPendentes().forEach(function(g){
+      var vig = _apresVigentes(g.prod), su = _slugApres(g.unid), nu = _sdNorm(g.unid), alvo = null, regra = '';
+      // a) qualificador na unidade (viva/abatida)
+      var q = /\bviv/.test(nu) ? 'viv' : (/\babat/.test(nu) ? 'abat' : '');
+      if(q){ var cq = vig.filter(function(a){ return _sdNorm(a.unid).indexOf(q)>-1; }); if(cq.length===1){ alvo = cq[0]; regra = 'qualificador'; } }
+      // b) erro de digitação (até 2 letras de diferença)
+      if(!alvo){ var ct = vig.filter(function(a){ return _levenshtein(_slugApres(a.unid), su) <= 2; }); if(ct.length===1){ alvo = ct[0]; regra = 'digitação'; } }
+      // c) unidade pura só em coletas: a única apresentação autorizada em todas as abas onde foi coletada
+      if(!alvo && _sdBaseUnid(g.unid)==='unid' && !/\d/.test(g.unid) && !q && !(g.origens && (g.origens.pedidos||g.origens.compras))){
+        var sets = Object.keys(setoresDe[g.prod.id+'|'+su]||{});
+        if(sets.length){
+          var cu = vig.filter(function(a){ return /unid/.test(_sdNorm(a.um||a.unid)) && sets.every(function(st){ return _apresHabilitadaNaAba(g.prod, a, st); }); });
+          if(cu.length===1){ alvo = cu[0]; regra = 'aba da coleta'; }
+        }
+      }
+      if(!alvo) return;
+      alvo._unidAnteriores = alvo._unidAnteriores||[];
+      if(!alvo._unidAnteriores.some(function(o){ return _slugApres(o)===su; })){
+        alvo._unidAnteriores.push(g.unid); alvo._editadoEm = agora; g.prod._editadoEm = agora; mudouCad = true;
+        log.push(g.prod.nome+': "'+g.unid+'" enquadrado em "'+alvo.unid+'" ('+g.n+' registro(s), '+regra+')');
+      }
+    });
+    if(mudouCad){ _apresGarantirIds(_cadDados.produtos); await _cadSalvar(); }
+    if(log.length){
+      try{ localStorage.setItem('fsj_corr_geral_log', JSON.stringify({em:agora, itens:log})); }catch(e){}
+      console.log('[correção automática]', log);
+      try{ _enqAtualizarBotao(); }catch(e){}
+    }
+  }catch(e){ console.warn('_corrGeralAplicar:', e); }
+}
 function _cadNormalizarRestaurados(lista){
   (lista||[]).forEach(function(it){
     if(it && it._excluido && it._restauradoEm && it._restauradoEm > (it._excluidoEm||0)){
@@ -20078,6 +20198,23 @@ function _sdFator(unidAlvo, unidSaida){
   if(!/\d/.test(uv) && !/\b(kg|kgs|quilo|quilos|g|gr|grama|gramas|l|lt|litro|litros|ml|ton|arroba|arrobas)\b/.test(uv)) return 1;
   return null;
 }
+/* Segunda tentativa de conversão, pelo CADASTRO: as duas unidades levam à
+   mesma apresentação (enquadramento) → 1:1; as duas são por peso em kg
+   sem quantidade na embalagem ("Bandeja Peq Kg" × "Kg - Tratada") → 1:1. */
+function _sdFatorCadastro(nome, ua, ub){
+  try{
+    var a = _apresDoRegistro({nome:nome, unid:ua}), b = _apresDoRegistro({nome:nome, unid:ub});
+    if(a && b && a === b) return 1;
+    var na = _sdNorm(a ? a.unid : ua), nb = _sdNorm(b ? b.unid : ub);
+    if(/\bkg\b/.test(na) && /\bkg\b/.test(nb) && !/\d/.test(na) && !/\d/.test(nb)) return 1;
+    // mesmo produto, formas diferentes contadas por unidade ("Animal vivo Unid."
+    // × "Abatido Unid." × "unid"): é a mesma ave/peça → 1:1, como na coleta
+    var porUnid = function(x){ return !/\d/.test(x) && (/\bunid/.test(x) || /^(un|und|unidade|unidades)\b/.test(x)); };
+    if(porUnid(na) && porUnid(nb)) return 1;
+    if(a || b){ var f = _sdFator(a ? a.unid : ua, b ? b.unid : ub); if(f !== null) return f; }
+  }catch(e){}
+  return null;
+}
 var _sdUltimosAvisos = [];
 function _histComSaidas(histColetas, pedidos, produtos){
   var avisos = [];
@@ -20122,6 +20259,7 @@ function _histComSaidas(histColetas, pedidos, produtos){
     if(sd.erro){ avisos.push({ts:tsOrig, data:dataIso, origem:origem, rotulo:rotulo, nome:it.nome, qtd:it.qtd, unid:it.unid, motivo:sd.erro}); return; }
     var alvo = unidAlvo(sd.setor, it.nome, it.unid);
     var f = _sdFator(alvo, it.unid);
+    if(f === null) f = _sdFatorCadastro(it.nome, alvo, it.unid);
     var q = Number(it.qtd)||0;
     if(f === null){ avisos.push({ts:tsOrig, data:dataIso, origem:origem, rotulo:rotulo, nome:it.nome, qtd:q, unid:it.unid, motivo:'unidade "'+(it.unid||'')+'" não convertível para "'+alvo+'"'}); return; }
     var detOrig = (nc.mudou || f!==1) ? ' ('+(nc.mudou ? nomeOrig+' · ' : '')+q+' '+(it.unid||'')+')' : '';
@@ -22004,8 +22142,26 @@ function _corrVoltar(r){
   }catch(e){ console.warn('_corrVoltar:', e); }
 }
 
+var _verMostrarOk = false;
+function _verMarcarOk(chave){
+  var l = _verOkLista(); if(l.indexOf(chave)===-1) l.push(chave);
+  try{ localStorage.setItem('fsj_ver_ok', JSON.stringify(l)); }catch(e){}
+  _cfgCompartMarcarEdicao();
+  var c = document.getElementById('jan-ver-body'), y = c ? c.scrollTop : 0;
+  _verAbrir(); c = document.getElementById('jan-ver-body'); if(c) c.scrollTop = y;
+}
 function _verAbrir(){
   var col = _carregarHistColeta(), ped = _carregarHist();
+  var _okL = _verOkLista(), _okSet = {}; _okL.forEach(function(k){ _okSet[k] = 1; });
+  var _nOcultos = 0;
+  // linha com opção "✓ Está correto" (avisos que podem ser legítimos)
+  function okL(chave, html){
+    if(_okSet[chave] && !_verMostrarOk){ _nOcultos++; return null; }
+    var marcado = !!_okSet[chave];
+    return html+(marcado ? ' <span style="font-size:11px;color:#1a6b2a;font-weight:700">✓ marcado como correto</span>'
+      : ' <button class="ver-btn" style="background:#eef7ef;border-color:#9fc9a7;color:#1a6b2a" onclick="_verMarcarOk(\''+String(chave).replace(/'/g,'')+'\')" title="O registro está certo: não avisar mais (vale em todos os aparelhos)">✓ Está correto</button>');
+  }
+  function okF(arr){ return arr.filter(function(x){ return x!==null; }); }
   var prods = (_cadDados.produtos||[]).filter(function(p){ return !p._excluido; });
   var nomeProd = {}; prods.forEach(function(p){ nomeProd[_sdNorm(p.nome)] = 1; });
   var grupos = [];
@@ -22023,16 +22179,16 @@ function _verAbrir(){
     var s = it.setor;
     if(!nomeProd[_sdNorm(it.nome)]) semCad.push(fd(r.data)+' · '+s+' · <strong>'+_escH(it.nome)+'</strong> '+btnCol(r.ts));
     else if(it.tipo!=='Inventario' && ['Aviario','Perda','Campo','Estoque'].indexOf(s)>-1 && !_itemHabilitadoNaAba(s, it.nome)) naoAut.push(fd(r.data)+' · '+s+' · <strong>'+_escH(it.nome)+'</strong> '+btnCol(r.ts));
-    if(it.tipo!=='Inventario' && !(Number(it.qtd)>0)) qtdInv.push(fd(r.data)+' · '+s+' · '+_escH(it.nome)+' = '+_escH(String(it.qtd))+' '+btnCol(r.ts));
+    if(it.tipo!=='Inventario' && !(Number(it.qtd)>0)) qtdInv.push(okL('qz:'+r.ts+':'+_sdNorm(it.nome), fd(r.data)+' · '+s+' · '+_escH(it.nome)+' = '+_escH(String(it.qtd))+' '+btnCol(r.ts)));
   }); });
   grupo('Coletas com item em aba não autorizada', 'Ou o lançamento está na aba errada (corrija o setor) ou falta marcar a aba na apresentação (Cadastros → Apresentação).', naoAut);
   grupo('Coletas com item que não existe no cadastro', 'Nome digitado diferente do cadastro (ex.: "Pintos" × "Pinto"). Corrija o item no registro.', semCad);
-  grupo('Coletas com quantidade zero ou negativa', '', qtdInv);
+  grupo('Coletas com quantidade zero ou negativa', '', okF(qtdInv));
 
   // Saídas não aplicadas e saldos negativos
   var h = _histComSaidas(col, ped, _cadDados.produtos);
   grupo('Saídas de Perda/Pedidos fora do balanço', 'O item não pôde ser ligado a Aviário/Campo ou a unidade não é convertível.',
-    _sdUltimosAvisos.map(function(a){ return fd(a.data)+' · '+_escH(a.rotulo||a.origem)+' · <strong>'+_escH(a.nome)+'</strong> ('+_escH(String(a.qtd))+' '+_escH(a.unid||'')+') — '+_escH(a.motivo)+' '+(a.ts ? (a.origem==='Pedido' ? btnPed(a.ts) : btnCol(a.ts)) : ''); }));
+    okF(_sdUltimosAvisos.map(function(a){ return okL('sd:'+a.ts+':'+_sdNorm(a.nome)+':'+_slugApres(a.unid), fd(a.data)+' · '+_escH(a.rotulo||a.origem)+' · <strong>'+_escH(a.nome)+'</strong> ('+_escH(String(a.qtd))+' '+_escH(a.unid||'')+') — '+_escH(a.motivo)+' '+(a.ts ? (a.origem==='Pedido' ? btnPed(a.ts) : btnCol(a.ts)) : '')); })));
   var bal = {};
   h.forEach(function(r){ (r.itens||[]).forEach(function(it){
     if((it.setor!=='Aviario' && it.setor!=='Campo') || it.tipo==='Inventario') return;
@@ -22042,11 +22198,12 @@ function _verAbrir(){
   grupo('Saldos negativos em Aviário/Campo (estoque para venda)', 'Vendeu/perdeu mais do que foi coletado — normalmente falta o saldo inicial. Faça um inventário (contagem) do item.',
     Object.keys(bal).filter(function(k){ return bal[k].s < 0; }).sort().map(function(k){ var b = bal[k];
       return (b.setor==='Aviario'?'Aviário':'Campo')+' · <strong>'+_escH(b.nome)+'</strong>: '+_pdfQtd(b.s)+' '+_escH(b.unid||'')+' <button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_invAbrir(\''+b.setor+'\')">Inventário</button>'; }));
+  // (saldo negativo só some com a contagem: não tem "está correto")
 
   // Pedidos
   var semVinc = [], semQuit = [], semUnid = [];
   ped.forEach(function(p){
-    if(p.pago && !p.dataQuit) semQuit.push((p.num||'')+' · '+fd(p.data)+' · '+_escH(p.cliente||'')+' '+btnPed(p.ts));
+    if(p.pago && !p.dataQuit){ var _lq = okL('quit:'+p.ts, (p.num||'')+' · '+fd(p.data)+' · '+_escH(p.cliente||'')+' '+btnPed(p.ts)); if(_lq) semQuit.push(_lq); }
     (p.itens||[]).forEach(function(it){
       var nome = it.nome||it.col2||'';
       var prod = it.prodId && it.prodId!=='_edit' ? (_cadDados.produtos||[]).find(function(x){ return x.id===it.prodId; }) : null;
@@ -22079,12 +22236,12 @@ function _verAbrir(){
   // Valores que faltam (alimentam o RESOP e o custo de produção)
   var cmpSemPreco = [], perSemPreco = [], pedSemValor = [], lotesAvisos = [];
   (_cmpCarregarRaw()||[]).forEach(function(c){ if(c._excluido) return; (c.itens||[]).forEach(function(it){
-    if(!(Number(it.preco)>0)) cmpSemPreco.push((c.num||'')+' · '+fd(c.data)+' · <strong>'+_escH(it.nome)+'</strong> '+btnCmp(c.ts));
+    if(!(Number(it.preco)>0)){ var _lc = okL('cp:'+c.ts+':'+_sdNorm(it.nome), (c.num||'')+' · '+fd(c.data)+' · <strong>'+_escH(it.nome)+'</strong> '+btnCmp(c.ts)); if(_lc) cmpSemPreco.push(_lc); }
   }); });
   col.forEach(function(r){ (r.itens||[]).forEach(function(it){
-    if(it.setor==='Perda' && !(Number(it.preco)>0)) perSemPreco.push(fd(r.data)+' · <strong>'+_escH(it.nome)+'</strong> ('+_escH(String(it.qtd))+' '+_escH(it.unid||'')+') '+btnCol(r.ts));
+    if(it.setor==='Perda' && !(Number(it.preco)>0)){ var _lp = okL('pp:'+r.ts+':'+_sdNorm(it.nome), fd(r.data)+' · <strong>'+_escH(it.nome)+'</strong> ('+_escH(String(it.qtd))+' '+_escH(it.unid||'')+') '+btnCol(r.ts)); if(_lp) perSemPreco.push(_lp); }
   }); });
-  ped.forEach(function(p){ if(!(_resopValorPedido(p)>0)) pedSemValor.push((p.num||'')+' · '+fd(p.data)+' · '+_escH(p.cliente||'')+' '+btnPed(p.ts)); });
+  ped.forEach(function(p){ if(!(_resopValorPedido(p)>0)){ var _lv = okL('pv:'+p.ts, (p.num||'')+' · '+fd(p.data)+' · '+_escH(p.cliente||'')+' '+btnPed(p.ts)); if(_lv) pedSemValor.push(_lv); } });
   _loteCarregar().forEach(function(l){
     var b = _loteBase(l);
     if(!l.manual && !b.compraOk) lotesAvisos.push(_escH(l.num)+' · '+_escH(l.nomePinto)+' — a compra de origem foi excluída (usando dados guardados) <button class="ver-btn" onclick="_janelaFechar(\'jan-ver\');_loteAbrir()">Lotes</button>');
@@ -22096,9 +22253,13 @@ function _verAbrir(){
   grupo('Lotes de aves com pendência', 'Afetam o custo por ave.', lotesAvisos);
 
   var total = grupos.reduce(function(s,g){ return s+g.linhas.length; },0);
-  var html = total
-    ? '<div style="font-size:13px;margin-bottom:12px"><strong>'+total+'</strong> ponto(s) para revisar. Nada é corrigido automaticamente — cada registro se corrige individualmente pelo botão <strong>Abrir e corrigir</strong>; ao salvar ou fechar, você volta para esta lista já atualizada.</div>'
-    : '<div class="hcol-vazia">✅ Nenhuma inconsistência encontrada.</div>';
+  var _logC = null; try{ _logC = JSON.parse(localStorage.getItem('fsj_corr_geral_log')||'null'); }catch(e){}
+  var html = (_logC && _logC.itens && _logC.itens.length
+      ? '<details style="background:#eef7ef;border:1px solid #cfe3d3;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px"><summary style="cursor:pointer;font-weight:700;color:#1a6b2a">✅ '+_logC.itens.length+' correção(ões) automática(s) de cadastro feitas em '+new Date(_logC.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' — pedidos enviados não foram alterados</summary><div style="margin-top:6px;line-height:1.5">'+_logC.itens.map(function(t){ return '• '+_escH(t); }).join('<br>')+'</div></details>' : '')
+    + (total
+    ? '<div style="font-size:13px;margin-bottom:12px"><strong>'+total+'</strong> ponto(s) para revisar. Cada registro se corrige pelo botão <strong>Abrir e corrigir</strong> (ao salvar ou fechar, você volta para esta lista já atualizada). Se o registro estiver certo, toque em <strong>✓ Está correto</strong> e o aviso não aparece mais.</div>'
+    : '<div class="hcol-vazia">✅ Nenhuma inconsistência encontrada.</div>')
+    + (_nOcultos || (_verMostrarOk && _okL.length) ? '<div style="font-size:11.5px;color:var(--mu);margin:-6px 0 10px">'+(_verMostrarOk ? 'Mostrando também os marcados como corretos. ' : _nOcultos+' aviso(s) marcados como corretos ocultos. ')+'<a href="javascript:void(0)" onclick="_verMostrarOk=!_verMostrarOk;_verAbrir()">'+(_verMostrarOk?'Ocultar':'Mostrar')+'</a></div>' : '');
   grupos.forEach(function(g){
     html += '<div class="hcol-secao"><div style="font-weight:800;font-size:14px;margin-bottom:2px">'+g.titulo+' <span style="font-family:DM Mono,monospace;font-size:11px;color:#fff;background:#8a5a12;border-radius:10px;padding:1px 7px">'+g.linhas.length+'</span></div>'
       +(g.dica?'<div style="font-size:11px;color:var(--mu);margin-bottom:6px">'+g.dica+'</div>':'')
@@ -22156,6 +22317,7 @@ async function _cadCarregar(){
   _apresGarantirIds(_cadDados.produtos);
   ['produtos','clientes','fornecedores'].forEach(function(k){ _cadNormalizarRestaurados(_cadDados[k]); });
   try{ if(_cadHerdarPrecosIrmaos()) setTimeout(function(){ try{ _cadSalvar(); }catch(e){} }, 1500); }catch(e){}
+  if(!_corrGeralFeito) setTimeout(function(){ _corrGeralAplicar(); }, 2500);
   _cadSnapAtualizar();
   _atualizarDatalistFornecedores();
 }
@@ -22410,7 +22572,22 @@ function _apresDoRegistro(it){
   var u = _slugApres(_unidGravada(it)); if(!u) return null;
   return vig.find(function(x){ return _slugApres(x.unid)===u; })
       || vig.find(function(x){ return (x._unidAnteriores||[]).some(function(o){ return _slugApres(o)===u; }); })
+      || _apresPorQualificador(prod, vig, (it.nome||it.col2||'')+' '+_unidGravada(it))
       || null;
+}
+/* "Galinha Viva · unid", "Frango Abatido · Unid." — o próprio documento diz
+   qual é a apresentação: o qualificador (viva/vivo, abatida/abatido) no nome
+   ou na unidade gravada escolhe a apresentação vigente que tem o mesmo
+   qualificador — só quando há UMA só. O documento não é alterado. */
+function _apresPorQualificador(prod, vig, texto){
+  // tira o nome do produto do texto e procura o qualificador no que sobra
+  var t = ' '+_sdNorm(texto).split(_sdNorm(prod.nome)).join(' ')+' ';
+  var quals = [];
+  if(/\bviv/.test(t)) quals.push('viv');
+  if(/\babat/.test(t)) quals.push('abat');
+  if(quals.length !== 1) return null;
+  var c = vig.filter(function(x){ return _sdNorm(x.unid).indexOf(quals[0]) > -1; });
+  return c.length === 1 ? c[0] : null;
 }
 /* ── FORMATO ATUAL para relatórios e reemissão ──────────────────────────
    O documento gravado (o que já foi enviado ao cliente) NUNCA é alterado.
