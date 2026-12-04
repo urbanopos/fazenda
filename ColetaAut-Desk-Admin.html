@@ -1252,7 +1252,8 @@ body:has(#sec-compras.at) #contador{display:none}
       <div>
         <div class="hcol-lbl">Visão</div>
         <select class="hcol-sel" id="hcol-visao" onchange="renderHistColeta()">
-          <option value="total">Totalização por item</option>
+          <option value="total">Balanço por produto</option>
+          <option value="apres">Balanço por apresentação</option>
           <option value="detalhe">Registros detalhados</option>
         </select>
       </div>
@@ -1321,7 +1322,8 @@ body:has(#sec-compras.at) #contador{display:none}
       <div>
         <div class="hcol-lbl">Visão</div>
         <select class="hcol-sel" id="hped-visao" onchange="_renderHist()">
-          <option value="total">Totalização por produto</option>
+          <option value="prod">Totalização por produto</option>
+          <option value="total">Totalização por apresentação</option>
           <option value="detalhe">Pedidos detalhados</option>
         </select>
       </div>
@@ -11887,8 +11889,8 @@ function _caInjetarMenuBtn(){
     .catch(function(e){ console.log('SW:', e.message); });
 })();
 
-var _caFP = '9f2cea7e2a06';
-var _caBuild = '20261201110000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
+var _caFP = 'ea0c5130d57e';
+var _caBuild = '20261204120000'; /* carimbo de versão (AAAAMMDDHHMMSS) — usado pelo Publicar para barrar arquivo mais antigo */
 function _caVerificarAtualizacao(manual){
   var url = location.href.split('?')[0];
   if(url.indexOf('://') === -1 || url.startsWith('file:')) {
@@ -14575,14 +14577,14 @@ function _renderHist(){
     return;
   }
 
-  if(visao==='total'){
-    _renderHPedTotal(lista, filtrado, ano, mes);
+  if(visao==='total' || visao==='prod'){
+    _renderHPedTotal(lista, filtrado, ano, mes, visao==='prod');
   } else {
     _renderHPedDetalhe(lista, filtrado);
   }
 }
 
-function _renderHPedTotal(lista, pedidos, ano, mes){
+function _renderHPedTotal(lista, pedidos, ano, mes, porProduto){
   // Totaliza por produto → soma qtd e valor.
   // Agrupa preferencialmente pelo prodId (referência estável ao cadastro
   // único de produtos) — assim, mesmo que o texto do nome tenha sido
@@ -14627,13 +14629,15 @@ function _renderHPedTotal(lista, pedidos, ano, mes){
     +'letter-spacing:1px;text-transform:uppercase;margin-bottom:12px">'
     +periodoLabel+' · '+pedidos.length+' pedido(s)</div>';
 
+  // Por produto: uma linha por produto, com TODAS as suas apresentações
+  if(porProduto) totais = _pedAgruparPorProduto(totais);
   // Uma linha por produto — igual ao layout de coletas
   html += '<div class="hcol-secao"><span class="hcol-secao-titulo" style="background:#7a3a00">Pedidos</span>';
   var _pedDetalheIdx = [];
   var _pedDetalheMeta = [];
   Object.keys(totais).sort(function(a,b){ return totais[a].nomeExibicao.localeCompare(totais[b].nomeExibicao,'pt-BR'); }).forEach(function(chave){
     var it = totais[chave];
-    var qtdFmt = Number(it.qtd).toLocaleString('pt-BR',{maximumFractionDigits:2});
+    var qtdFmt = it.qtd==null ? '' : Number(it.qtd).toLocaleString('pt-BR',{maximumFractionDigits:2});
     var valFmt = 'R$ '+_fmt(it.total);
     var idx = _pedDetalheIdx.length;
     _pedDetalheIdx.push(it.eventos);
@@ -14643,7 +14647,7 @@ function _renderHPedTotal(lista, pedidos, ano, mes){
     html += '<div class="hcol-item" style="flex-direction:column;align-items:stretch;padding:0;overflow:hidden">'
       +'<button onclick="_toggleDetalhePedItem(this,'+idx+')" style="display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:none;padding:10px 12px;cursor:pointer;text-align:left">'
       +'<div><div class="hcol-item-nome">'+it.nomeExibicao+'</div>'
-      +'<div class="hcol-item-det">'+valFmt+'</div></div>'
+      +'<div class="hcol-item-det">'+valFmt+'</div>'+_pedApsHtml(it)+'</div>'
       +'<div style="display:flex;align-items:center;gap:10px">'
       +'<div style="text-align:right">'
       +'<div class="hcol-item-qtd">'+qtdFmt+'</div>'
@@ -14666,6 +14670,30 @@ function _renderHPedTotal(lista, pedidos, ano, mes){
   lista.innerHTML = html;
   lista._pedDetalheIdx = _pedDetalheIdx;
   lista._pedDetalheMeta = _pedDetalheMeta;
+}
+
+/* Junta as linhas produto+apresentação num só produto; guarda cada apresentação */
+function _pedAgruparPorProduto(totais){
+  var out = {};
+  Object.keys(totais).forEach(function(ch){
+    var t = totais[ch], pk = ch.split('|')[0];
+    var o = out[pk] = out[pk] || {nomeExibicao:t.nomeExibicao, qtd:0, unid:'', total:0, eventos:[], aps:[]};
+    o.total += t.total; o.eventos = o.eventos.concat(t.eventos||[]);
+    o.aps.push({unid:t.unid, qtd:t.qtd, total:t.total});
+  });
+  Object.keys(out).forEach(function(k){
+    var o = out[k];
+    o.aps.sort(function(a,b){ return String(a.unid).localeCompare(String(b.unid),'pt-BR'); });
+    if(o.aps.length===1){ o.qtd = o.aps[0].qtd; o.unid = o.aps[0].unid; }
+    else { o.qtd = null; o.unid = o.aps.length+' apresentações'; }
+  });
+  return out;
+}
+function _pedApsHtml(it){
+  if(!it.aps || it.aps.length < 2) return '';
+  return '<div style="margin-top:4px;font-family:DM Mono,monospace;font-size:10px;line-height:1.55;color:var(--mu)">'
+    + it.aps.map(function(a){ return '↳ '+_escH(_apresRot(it.nomeExibicao, a.unid))+': '+Number(a.qtd).toLocaleString('pt-BR',{maximumFractionDigits:2})+' · R$ '+_fmt(a.total); }).join('<br>')
+    + '</div>';
 }
 
 /* ═══ PDF da movimentação de UM item no período (botão 📄 PDF da
@@ -15153,11 +15181,12 @@ function _gerarPDFEspelhoTela(){
   var itemFiltro  = (document.getElementById('hcol-item-sel')||{}).value||'';
 
   var hist = _histComSaidas(_carregarHistColeta(), _carregarHist(), _cadDados.produtos);
+  if(visao==='total' || visao==='apres') hist = hist.concat(_sdSaidasSemEstoque||[]);
   var registros = hist.filter(function(r){
     if(!r.data) return false;
     if(ano && r.data.slice(0,4)!==ano) return false;
     if(mes && r.data.slice(5,7)!==mes) return false;
-    if(itemFiltro && !(r.itens||[]).some(function(it){ return (it.nome===itemFiltro || _nomeRelatorio(it)===itemFiltro) && (!setorFiltro || (it.setor||'')===setorFiltro); })) return false;
+    if(itemFiltro && !(r.itens||[]).some(function(it){ return _hcolFiltroCasa(it, itemFiltro) && (!setorFiltro || (it.setor||'')===setorFiltro); })) return false;
     return true;
   });
   registros.sort(function(a,b){
@@ -15183,7 +15212,7 @@ function _gerarPDFEspelhoTela(){
   doc.text('Histórico de Coletas - '+setorTitulo, margin, y);
   y += 6;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120);
-  doc.text(periodoLabel+(itemFiltro?' \u00b7 '+itemFiltro:'')+' \u00b7 '+(visao==='total'?'Totalização por item':'Registros detalhados'), margin, y);
+  doc.text(periodoLabel+(itemFiltro?' \u00b7 '+itemFiltro.replace(/^ap:/,'').replace('|',' \u00b7 '):'')+' \u00b7 '+(visao==='total'?'Balanço por produto':(visao==='apres'?'Balanço por apresentação':'Registros detalhados')), margin, y);
   y += 5;
   doc.setFontSize(8);
   doc.text('Gerado em '+new Date().toLocaleString('pt-BR'), margin, y);
@@ -15197,21 +15226,29 @@ function _gerarPDFEspelhoTela(){
 
   var CORES_PDF = {Aviario:[28,46,34], Campo:[59,94,42], Perda:[127,29,29], Estoque:[30,58,95]};
 
-  if(visao === 'total'){
-    // Mesmo agrupamento usado na tela "Totalização por item"
+  if(visao === 'total' || visao === 'apres'){
+    // Mesmo agrupamento usado na tela (Balanço por produto / por apresentação)
     var totais = {};
     registros.forEach(function(r){
-      var itensUsar = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false; return true; });
+      var itensUsar = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && (!_hcolFiltroCasa(it, itemFiltro))) return false; return true; });
       itensUsar.forEach(function(it){
         var s = it.setor||'Outros';
         if(!totais[s]) totais[s] = {};
-        var k = _nomeRelatorio(it);
         if(it.tipo==='Inventario') return; // contagem: entra no balanço pelo ajuste
-        if(!totais[s][k]) totais[s][k] = {entrada:0, saida:0, temTipo:false, unid:_unidRelatorio(it)};
-        var qtdNum = Number(it.qtd)||0;
-        if(it.tipo === 'Saida'){ totais[s][k].saida += qtdNum; totais[s][k].temTipo = true; }
-        else if(it.tipo === 'Entrada'){ totais[s][k].entrada += qtdNum; totais[s][k].temTipo = true; }
-        else { totais[s][k].entrada += qtdNum; }
+        var ch = _hcolChave(it, visao), k = ch.k;
+        if(!totais[s][k]) totais[s][k] = {nome:(visao==='apres' ? ch.nome : k), entrada:0, saida:0, temTipo:false, unid:(visao==='apres' ? ch.ap : _unidRelatorio(it)), aps:{}, semEstoque:true};
+        var T = totais[s][k], noEst = !it._semEstoque;
+        if(noEst){ if(T.semEstoque && visao!=='apres') T.unid = _unidRelatorio(it); T.semEstoque = false; }
+        if(visao!=='apres'){
+          var A = T.aps[ch.apK] = T.aps[ch.apK] || {unid:ch.ap, entrada:0, saida:0, temTipo:false, semEstoque:true};
+          if(noEst) A.semEstoque = false;
+          if(it.tipo==='Saida'){ A.saida += ch.qAp; A.temTipo = true; } else if(it.tipo==='Entrada'){ A.entrada += ch.qAp; A.temTipo = true; } else A.entrada += ch.qAp;
+          if(!noEst) return;
+        }
+        var qtdNum = (visao==='apres') ? ch.qAp : (Number(it.qtd)||0);
+        if(it.tipo === 'Saida'){ T.saida += qtdNum; T.temTipo = true; }
+        else if(it.tipo === 'Entrada'){ T.entrada += qtdNum; T.temTipo = true; }
+        else { T.entrada += qtdNum; }
       });
     });
 
@@ -15255,15 +15292,30 @@ function _gerarPDFEspelhoTela(){
         : [{t:'Qtde',w:22},{t:'Apresentação',w:36},{t:'Descrição',w:90}];
       _pdfCabCols(doc, margin, y, colsT); y += 6.5;
       doc.setFontSize(9);
-      Object.keys(totais[setor]).sort(function(a,b){ return a.localeCompare(b,'pt-BR',{sensitivity:'base',numeric:true}); }).forEach(function(nome){
+      Object.keys(totais[setor]).sort(function(a,b){ return a.localeCompare(b,'pt-BR',{sensitivity:'base',numeric:true}); }).forEach(function(nome){ // chave: produto ou produto · apresentação
         if(novaPaginaSeNecessario(14)){ _pdfCabCols(doc, margin, y, colsT); y += 6.5; doc.setFontSize(9); }
         var it = totais[setor][nome];
-        var qtdEstoque = it.temTipo ? (it.entrada - it.saida) : it.entrada;
+        var nomeL = it.nome || nome;
+        var soSaida = (visao==='apres' && it.temTipo && !it.entrada && it.saida);
+        var qtdEstoque = soSaida ? -it.saida : (it.temTipo ? (it.entrada - it.saida) : it.entrada);
         var vals = temTipoSec
-          ? [_pdfQtd(qtdEstoque), it.unid, nome, it.temTipo?_pdfQtd(it.entrada):'', it.temTipo?_pdfQtd(it.saida):'']
-          : [_pdfQtd(qtdEstoque), it.unid, nome];
-        _pdfLinhaCols(doc, margin, y, colsT, vals, [{bold:true, cor: qtdEstoque<0?[192,0,0]:null}, {}, {}, {cor:[30,95,191]}, {cor:[192,57,43]}]);
+          ? [_pdfQtd(qtdEstoque), it.unid, nomeL+(it.semEstoque?' (sem estoque)':''), it.temTipo?_pdfQtd(it.entrada):'', it.temTipo?_pdfQtd(it.saida):'']
+          : [_pdfQtd(qtdEstoque), it.unid, nomeL];
+        _pdfLinhaCols(doc, margin, y, colsT, vals, [{bold:true, cor: qtdEstoque<0?[192,0,0]:null}, {}, {bold:visao!=='apres'}, {cor:[30,95,191]}, {cor:[192,57,43]}]);
         y += 6;
+        // Balanço por produto: todas as apresentações do produto logo abaixo
+        if(visao!=='apres' && it.aps && Object.keys(it.aps).length){
+          Object.keys(it.aps).sort(function(a,b){ return it.aps[a].unid.localeCompare(it.aps[b].unid,'pt-BR'); }).forEach(function(ak){
+            if(novaPaginaSeNecessario(14)){ _pdfCabCols(doc, margin, y, colsT); y += 6.5; doc.setFontSize(9); }
+            var a = it.aps[ak], sa = a.temTipo ? (a.entrada - a.saida) : a.entrada;
+            var v2 = temTipoSec
+              ? ['', a.unid, '   \u21b3 '+a.unid+(a.semEstoque?' (sem estoque)':''), a.entrada?_pdfQtd(a.entrada):'', a.saida?_pdfQtd(a.saida):'']
+              : [_pdfQtd(sa), a.unid, '   \u21b3 '+a.unid];
+            doc.setFontSize(8); _pdfLinhaCols(doc, margin, y, colsT, v2, [{}, {cor:[110,110,110]}, {cor:[110,110,110]}, {cor:[30,95,191]}, {cor:[192,57,43]}]); doc.setFontSize(9);
+            y += 5;
+          });
+          y += 1;
+        }
       });
       y += 4;
     });
@@ -15271,7 +15323,7 @@ function _gerarPDFEspelhoTela(){
     // Mesmo agrupamento usado na tela "Registros detalhados"
     var MESES_ABR = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
     registros.forEach(function(r){
-      var itensVisiveis = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false; return true; });
+      var itensVisiveis = (r.itens||[]).filter(function(it){ if(setorFiltro && (it.setor||'')!==setorFiltro) return false; if(itemFiltro && (!_hcolFiltroCasa(it, itemFiltro))) return false; return true; });
       if(!itensVisiveis.length) return;
       novaPaginaSeNecessario(14 + itensVisiveis.length*5.5);
 
@@ -15366,7 +15418,7 @@ function _gerarRelatorioPedidosPDF(){
   doc.text('Histórico de Pedidos'+(clienteLabel?' - '+clienteLabel:''), margin, y);
   y += 6;
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120);
-  doc.text(periodoLabel+' \u00b7 '+(visao==='total'?'Totalização por produto':'Pedidos detalhados')+(_filtroAbertoAtivo?' \u00b7 Em aberto':''), margin, y);
+  doc.text(periodoLabel+' \u00b7 '+(visao==='prod'?'Totalização por produto':(visao==='total'?'Totalização por apresentação':'Pedidos detalhados'))+(_filtroAbertoAtivo?' \u00b7 Em aberto':''), margin, y);
   y += 5;
   doc.setFontSize(8);
   doc.text('Gerado em '+new Date().toLocaleString('pt-BR'), margin, y);
@@ -15380,7 +15432,7 @@ function _gerarRelatorioPedidosPDF(){
 
   var totalGeral = filtrado.reduce(function(s,p){ return s+(Number(p.total)||0); },0);
 
-  if(visao === 'total'){
+  if(visao === 'total' || visao === 'prod'){
     var totais = {};
     filtrado.forEach(function(p){
       (p.itens||[]).forEach(function(it){
@@ -15410,13 +15462,24 @@ function _gerarRelatorioPedidosPDF(){
     doc.setTextColor(0); doc.setFont('helvetica','normal');
     y += 9;
 
+    if(visao==='prod'){ totais = _pedAgruparPorProduto(totais); }
     var colsP = [{t:'Qtde',w:20},{t:'Apresentação',w:40},{t:'Descrição',w:80},{t:'Valor',w:34}];
     _pdfCabCols(doc, margin, y, colsP); y += 6.5; doc.setFontSize(9);
     Object.keys(totais).sort(function(a,b){ return totais[a].nomeExibicao.localeCompare(totais[b].nomeExibicao,'pt-BR',{sensitivity:'base',numeric:true}); }).forEach(function(chave){
       if(novaPaginaSeNecessario(14)){ _pdfCabCols(doc, margin, y, colsP); y += 6.5; doc.setFontSize(9); }
       var it = totais[chave];
-      _pdfLinhaCols(doc, margin, y, colsP, [_pdfQtd(it.qtd), it.unid, it.nomeExibicao, 'R$ '+_fmt(it.total)], [{bold:true}, {}, {}, {bold:true, cor:[122,58,0]}]);
+      var multi = it.aps && it.aps.length > 1;
+      _pdfLinhaCols(doc, margin, y, colsP, [multi?'':_pdfQtd(it.qtd), multi?'':it.unid, it.nomeExibicao, 'R$ '+_fmt(it.total)], [{bold:true}, {}, {bold:visao==='prod'}, {bold:true, cor:[122,58,0]}]);
       y += 6;
+      if(multi){
+        it.aps.forEach(function(a){
+          if(novaPaginaSeNecessario(14)){ _pdfCabCols(doc, margin, y, colsP); y += 6.5; doc.setFontSize(9); }
+          doc.setFontSize(8);
+          _pdfLinhaCols(doc, margin, y, colsP, [_pdfQtd(a.qtd), a.unid, '   \u21b3 '+a.unid, 'R$ '+_fmt(a.total)], [{}, {cor:[110,110,110]}, {cor:[110,110,110]}, {cor:[122,58,0]}]);
+          doc.setFontSize(9); y += 5;
+        });
+        y += 1;
+      }
     });
     y += 3;
   } else {
@@ -16321,9 +16384,7 @@ function _atualizarBtnHistColetaTodos(){
     var nomesItem = input.value ? _catalogoNomesUnicos(input.value) : [];
     var ROTULO_PADRAO = {Campo:'Produtos'};
     var rotulo = ROTULO_PADRAO[input.value] || 'Item';
-    sel.innerHTML = '<option value="">'+rotulo+'</option>' + nomesItem.map(function(n){
-      return '<option value="'+_esc(n)+'">'+_escH(n)+'</option>';
-    }).join('');
+    sel.innerHTML = '<option value="">'+rotulo+'</option>' + _hcolOpcoesFiltro(nomesItem);
   }
 }
 
@@ -16333,11 +16394,48 @@ function fecharHistColeta(){
   _corrFechou('coleta');
 }
 
+/* Chave de agrupamento do balanço.
+   Produto: tudo do produto junto, no estoque dele (saídas já convertidas);
+   Apresentação: cada apresentação do cadastro na sua própria unidade
+   (ex.: Ovos — "Granel Unid." coletado × "Bandeja c/30 Unid." vendida). */
+function _hcolApres(it){ return it._apresUnid || _unidRelatorio(it) || it.unid || ''; }
+function _hcolChave(it, visao){
+  var nome = _nomeRelatorio(it);
+  var ap = _hcolApres(it);
+  var qAp = (it._qtdApres!=null) ? (Number(it._qtdApres)||0) : (Number(it.qtd)||0);
+  var conv = (it._apresUnid && _sdNorm(it._apresUnid)!==_sdNorm(_unidRelatorio(it)||it.unid||'')) ? (Number(it.qtd)||0) : null;
+  return {nome:nome, ap:ap, apK:_sdNorm(ap)||'unid', qAp:qAp, conv:conv, convUnid:(conv!=null ? (_unidRelatorio(it)||it.unid||'') : ''),
+          k:(visao==='apres' ? nome+' · '+ap : nome)};
+}
+function _hcolFiltroCasa(it, filtro){
+  if(!filtro) return true;
+  if(filtro.indexOf('ap:')===0){
+    var p = filtro.slice(3).split('|');
+    return _nomeRelatorio(it)===p[0] && _sdNorm(_hcolApres(it))===_sdNorm(p[1]||'');
+  }
+  return it.nome===filtro || _nomeRelatorio(it)===filtro;
+}
+/* Opções do Filtro: cada produto e, logo abaixo, cada apresentação dele
+   (cadastro) — relatório do produto mostra todas as apresentações; o da
+   apresentação, só ela. */
+function _hcolOpcoesFiltro(nomes){
+  var h = '';
+  nomes.forEach(function(n){
+    h += '<option value="'+_esc(n)+'">'+_escH(n)+'</option>';
+    var p = (_cadDados.produtos||[]).find(function(x){ return !x._excluido && _sdNorm(x.nome)===_sdNorm(n); });
+    if(!p) return;
+    var vig = _apresVigentes(p);
+    if(vig.length < 2) return;
+    vig.forEach(function(a){ h += '<option value="'+_esc('ap:'+p.nome+'|'+a.unid)+'">  ↳ '+_escH(a.unid)+'</option>'; });
+  });
+  return h;
+}
 function renderHistColeta(){
   var ano   = document.getElementById('hcol-ano').value;
   var mes   = document.getElementById('hcol-mes').value;
   var visao = document.getElementById('hcol-visao').value;
   var hist  = _histComSaidas(_carregarHistColeta(), _carregarHist(), _cadDados.produtos); // + saídas de Perda/Pedidos em Aviário/Campo
+  if(visao==='total' || visao==='apres') hist = hist.concat(_sdSaidasSemEstoque||[]);
   var body  = document.getElementById('hcol-body');
 
   // Filtra por ano/mes/item — o Filtro (item/produto) restringe a tela aos
@@ -16350,7 +16448,7 @@ function renderHistColeta(){
     if(ano && r.data.slice(0,4)!==ano) return false;
     if(mes && r.data.slice(5,7)!==mes) return false;
     if(setor && !(r.itens||[]).some(function(it){ return (it.setor||'')===setor; })) return false;
-    if(item && !(r.itens||[]).some(function(it){ return (it.nome===item || _nomeRelatorio(it)===item) && (!setor || (it.setor||'')===setor); })) return false;
+    if(item && !(r.itens||[]).some(function(it){ return _hcolFiltroCasa(it, item) && (!setor || (it.setor||'')===setor); })) return false;
     return true;
   });
 
@@ -16366,8 +16464,8 @@ function renderHistColeta(){
     return (b.ts||0) - (a.ts||0);
   });
 
-  if(visao==='total'){
-    _renderHistColetaTotal(body, filtrado, ano, mes, setor, item);
+  if(visao==='total' || visao==='apres'){
+    _renderHistColetaTotal(body, filtrado, ano, mes, setor, item, visao);
   } else {
     _renderHistColetaDetalhe(body, filtrado, setor, item);
   }
@@ -16375,7 +16473,8 @@ function renderHistColeta(){
   if(avSd) body.insertAdjacentHTML('afterbegin', avSd);
 }
 
-function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFiltro){
+function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFiltro, visao){
+  visao = visao || 'total';
   var CORES = {
     'Aviario':'#8f6800','Campo':'#3b5e2a',
     'Perda':'#7f1d1d','Estoque':'#1560b0'
@@ -16390,26 +16489,37 @@ function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFilt
     var dtFmt = dt ? dt.getDate().toString().padStart(2,'0')+' '+MESES[dt.getMonth()]+' '+dt.getFullYear() : '—';
     var itensUsar = (r.itens||[]).filter(function(it){
       if(setorFiltro && (it.setor||'')!==setorFiltro) return false;
-      if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false;
+      if(itemFiltro && (!_hcolFiltroCasa(it, itemFiltro))) return false;
       return true;
     });
     itensUsar.forEach(function(it){
       var s = it.setor||'Outros';
       if(!totais[s]) totais[s] = {};
-      var k = _nomeRelatorio(it);
       if(it.tipo==='Inventario') return; // contagem: entra no balanço pelo ajuste
-      if(!totais[s][k]) totais[s][k] = {entrada:0, saida:0, temTipo:false, unid:_unidRelatorio(it), registros:[]};
-      var qtdNum = Number(it.qtd)||0;
-      if(it.tipo === 'Saida'){
-        totais[s][k].saida += qtdNum;
-        totais[s][k].temTipo = true;
-      } else if(it.tipo === 'Entrada'){
-        totais[s][k].entrada += qtdNum;
-        totais[s][k].temTipo = true;
-      } else {
-        totais[s][k].entrada += qtdNum; // sem tipo (Aviario/Perda/Campo) — soma normalmente
+      var ch = _hcolChave(it, visao), k = ch.k;
+      if(!totais[s][k]) totais[s][k] = {nome:(visao==='apres' ? ch.nome : k), entrada:0, saida:0, temTipo:false, unid:(visao==='apres' ? ch.ap : _unidRelatorio(it)), registros:[], aps:{}, conv:0, convUnid:'', semEstoque:true};
+      var T = totais[s][k];
+      var qtdNum = (visao==='apres') ? ch.qAp : (Number(it.qtd)||0);
+      var noEstoque = !it._semEstoque;
+      if(noEstoque){ if(T.semEstoque && visao!=='apres') T.unid = _unidRelatorio(it); T.semEstoque = false; }
+      if(visao==='apres' && ch.conv!=null){ T.conv += ch.conv; T.convUnid = ch.convUnid; }
+      // por produto: o saldo é só do que tem estoque; cada apresentação ao lado
+      if(visao!=='apres'){
+        var A = T.aps[ch.apK] = T.aps[ch.apK] || {unid:ch.ap, entrada:0, saida:0, temTipo:false, semEstoque:true};
+        if(noEstoque) A.semEstoque = false;
+        if(it.tipo==='Saida'){ A.saida += ch.qAp; A.temTipo = true; } else if(it.tipo==='Entrada'){ A.entrada += ch.qAp; A.temTipo = true; } else A.entrada += ch.qAp;
+        if(!noEstoque){ T.registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:ch.qAp, unid:ch.ap, tipo:it.tipo||'', forn:''}); return; }
       }
-      totais[s][k].registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:it.qtd, unid:it.unid||'', tipo:it.tipo||'', forn:_fornNomeCadastro(it.forn)||''});
+      if(it.tipo === 'Saida'){
+        T.saida += qtdNum;
+        T.temTipo = true;
+      } else if(it.tipo === 'Entrada'){
+        T.entrada += qtdNum;
+        T.temTipo = true;
+      } else {
+        T.entrada += qtdNum; // sem tipo (Aviario/Perda/Campo) — soma normalmente
+      }
+      T.registros.push({data:dtFmt, dataIso:r.data||'', mov:r.mov||'', coletor:r.coletor||'', qtd:(visao==='apres' ? ch.qAp : it.qtd), unid:(visao==='apres' ? ch.ap : (it.unid||'')), tipo:it.tipo||'', forn:_fornNomeCadastro(it.forn)||''});
     });
   });
 
@@ -16457,9 +16567,18 @@ function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFilt
       var it = totais[setor][nome];
       var idx = _detalheIdx.length;
       _detalheIdx.push(it.registros);
-      _detalheMeta.push({nome:nome, setor:setor, unid:it.unid, temTipo:it.temTipo, entrada:it.entrada, saida:it.saida, periodo:periodoLabel});
+      var nomeExib = it.nome || nome;
+      _detalheMeta.push({nome:(visao==='apres' ? nomeExib+' · '+it.unid : nomeExib), setor:setor, unid:it.unid, temTipo:it.temTipo, entrada:it.entrada, saida:it.saida, periodo:periodoLabel});
       var qtdDireita;
-      if(it.temTipo){
+      var notaAp = '';
+      if(visao==='apres'){
+        if(it.semEstoque) notaAp = 'sem estoque próprio';
+        else if(it.conv) notaAp = '= '+Number(it.conv).toLocaleString('pt-BR',{maximumFractionDigits:2})+' '+_escH(it.convUnid)+' no estoque';
+      }
+      if(visao==='apres' && it.temTipo && !it.entrada && it.saida){
+        qtdDireita = '<div style="font-size:10px;margin-bottom:2px"><span style="color:#c0392b;font-weight:700">S: '+Number(it.saida).toLocaleString('pt-BR',{maximumFractionDigits:2})+'</span></div>'
+          +'<div class="hcol-item-qtd" style="color:#c0392b">'+Number(it.saida).toLocaleString('pt-BR',{maximumFractionDigits:2})+'</div>';
+      } else if(it.temTipo){
         var saldo = it.entrada - it.saida;
         var saldoFmt = Number(saldo).toLocaleString('pt-BR',{maximumFractionDigits:2});
         var entradaFmt = Number(it.entrada).toLocaleString('pt-BR',{maximumFractionDigits:2});
@@ -16478,10 +16597,10 @@ function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFilt
         +'<button onclick="_toggleDetalheItem(this,'+idx+')" style="'
         +'display:flex;align-items:center;justify-content:space-between;width:100%;'
         +'background:none;border:none;padding:10px 12px;cursor:pointer;text-align:left">'
-        +'<div><div class="hcol-item-nome">'+nome+'</div></div>'
+        +'<div><div class="hcol-item-nome">'+_escH(nomeExib)+'</div>'+(notaAp?'<div class="hcol-item-det" style="font-size:10px">'+notaAp+'</div>':'')+_hcolApsHtml(it, visao)+'</div>'
         +'<div style="display:flex;align-items:center;gap:10px">'
         +'<div style="text-align:right">'+qtdDireita
-        +'<div class="hcol-item-unid">'+it.unid+'</div></div>'
+        +'<div class="hcol-item-unid">'+_escH(visao==='apres' ? _apresRot(nomeExib, it.unid) : it.unid)+'</div></div>'
         +'<span role="button" tabindex="0" title="Gerar PDF da movimentação deste item" onclick="event.stopPropagation();_pdfMovItemColeta('+idx+')" style="display:inline-flex;align-items:center;gap:4px;padding:5px 9px;border-radius:14px;background:'+cor+';color:#fff;font-family:DM Mono,monospace;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap">📄 Relatório</span>'
         +'<span style="font-size:16px;color:var(--mu);transition:transform .2s" class="hcol-chevron">▸</span>'
         +'</div></button>'
@@ -16497,6 +16616,26 @@ function _renderHistColetaTotal(body, registros, ano, mes, setorFiltro, itemFilt
   body._detalheMeta = _detalheMeta;
 }
 
+/* Balanço por produto: todas as apresentações do produto, cada uma na sua unidade */
+/* Rótulo da apresentação com os DOIS campos do cadastro: Embalagem · Unidade */
+function _apresRot(nomeProd, unid){
+  var p = (_cadDados.produtos||[]).find(function(x){ return !x._excluido && _sdNorm(x.nome)===_sdNorm(nomeProd||''); });
+  var a = p ? _apresVigentes(p).find(function(x){ return _sdNorm(x.unid)===_sdNorm(unid||''); }) : null;
+  if(a && a.emb && a.um) return a.emb+' · '+a.um;
+  return unid||'';
+}
+function _hcolApsHtml(it, visao){
+  if(visao==='apres' || !it.aps) return '';
+  var ks = Object.keys(it.aps); if(!ks.length) return '';
+  var f = function(n){ return Number(n).toLocaleString('pt-BR',{maximumFractionDigits:2}); };
+  return '<div style="margin-top:4px;font-family:DM Mono,monospace;font-size:10px;line-height:1.55;color:var(--mu)">'
+    + ks.sort(function(a,b){ return it.aps[a].unid.localeCompare(it.aps[b].unid,'pt-BR'); }).map(function(k){
+        var a = it.aps[k];
+        var v = a.temTipo ? ((a.entrada?'<span style="color:#1e5fbf">E '+f(a.entrada)+'</span> ':'')+(a.saida?'<span style="color:#c0392b">S '+f(a.saida)+'</span>':'')) : f(a.entrada);
+        return '↳ '+_escH(_apresRot(it.nome, a.unid))+': '+v+(a.semEstoque?' <i>(sem estoque)</i>':'');
+      }).join('<br>')
+    + '</div>';
+}
 function _toggleDetalheItem(btn, idx){
   var body = document.getElementById('hcol-body');
   var regs = body._detalheIdx && body._detalheIdx[idx];
@@ -16629,7 +16768,7 @@ function _renderHistColetaDetalhe(body, registros, setorFiltro, itemFiltro){
     // Filtrar itens pelo setor/item ativos (se houver filtro)
     var itensVisiveis = (r.itens||[]).filter(function(it){
       if(setorFiltro && (it.setor||'')!==setorFiltro) return false;
-      if(itemFiltro && (it.nome!==itemFiltro && _nomeRelatorio(it)!==itemFiltro)) return false;
+      if(itemFiltro && (!_hcolFiltroCasa(it, itemFiltro))) return false;
       return true;
     });
     if(!itensVisiveis.length) return; // pular registro se nenhum item do setor
@@ -18754,6 +18893,11 @@ async function _corrGeralAplicar(){
           if(cu.length===1){ alvo = cu[0]; regra = 'aba da coleta'; }
         }
       }
+      // d) unidade pura ("unid", "Unid.") e o produto tem UMA só apresentação contada por unidade
+      if(!alvo && _sdBaseUnid(g.unid)==='unid' && !/\d/.test(g.unid) && !q && _sdNorm(g.unid).replace(/[^a-z]/g,'').length<=7){
+        var cd = vig.filter(function(a){ return /^unid/.test(_sdNorm(a.um||'').replace(/[^a-z]/g,'')) || (!a.um && /unid/.test(_sdNorm(a.unid))); });
+        if(cd.length===1){ alvo = cd[0]; regra = 'única apresentação por unidade'; }
+      }
       if(!alvo) return;
       alvo._unidAnteriores = alvo._unidAnteriores||[];
       if(!alvo._unidAnteriores.some(function(o){ return _slugApres(o)===su; })){
@@ -20290,6 +20434,18 @@ function _sdFatorCadastro(nome, ua, ub){
   return null;
 }
 var _sdUltimosAvisos = [];
+var _sdSaidasSemEstoque = [];
+/* Cadastro é a fonte: se a apresentação vendida/perdida existe no cadastro do
+   produto e NÃO é vista em nenhum setor de estoque (Aviário, Campo, Estoque) —
+   ex.: Côco Seco "Ralado Kg", marcado só em Vendas — ela não tem estoque
+   próprio para baixar e não é um erro do lançamento. */
+function _sdForaDoEstoquePeloCadastro(it){
+  try{
+    var p = _prodDoRegistro(it); if(!p || p._excluido) return false;
+    var a = _apresDoRegistro(Object.assign({}, it, {prodId:p.id})); if(!a || a._excluido) return false;
+    return !['Aviario','Campo','Estoque'].some(function(ab){ return _apresHabilitadaNaAba(p, a, ab); });
+  }catch(e){ return false; }
+}
 function _histComSaidas(histColetas, pedidos, produtos){
   var avisos = [];
   // unidade da coleta por setor+item (a mais usada)
@@ -20324,22 +20480,36 @@ function _histComSaidas(histColetas, pedidos, produtos){
     Object.keys(basesNome).forEach(function(b){ if(n.indexOf(b+' ')===0 && b.length > melhor.length) melhor = b; });
     return melhor ? {nome:basesNome[melhor], mudou:true} : {nome:nome, mudou:false};
   }
-  var saida = [];
+  var saida = [], semEstoque = [];
   function registrarSaida(origem, dataIso, ts, rotulo, it, prodId, tsOrig){
+    var _apOrig = '', _qOrig = Number(it.qtd)||0;
+    try{ _apOrig = _unidRelatorio({prodId:prodId, nome:it.nome, unidade:it.unid}) || it.unid || ''; }catch(e){ _apOrig = it.unid||''; }
+    var _itOrig = it, _prodIdOrig = prodId;
+    function semEstoqueReg(){
+      // não baixa estoque nenhum, mas aparece nos balanços como apresentação própria
+      var it = _itOrig, prodId = _prodIdOrig;
+      var _pc0 = null; try{ _pc0 = _prodDoRegistro({prodId:prodId, nome:it.nome, unidade:it.unid}); }catch(e){}
+      var _sd0 = _sdSetorDoItem(produtos, (_pc0&&_pc0.nome)||it.nome, _pc0?_pc0.id:prodId, contSetor);
+      semEstoque.push({data:dataIso, ts:ts, coletor:rotulo, _virtual:origem, _tsOrigem:tsOrig,
+        itens:[{setor:(_sd0 && _sd0.setor) || 'Campo', nome:(_pc0&&_pc0.nome)||it.nome, prodId:_pc0?_pc0.id:prodId, qtd:_qOrig, unid:_apOrig, tipo:'Saida', _semEstoque:true, _apresUnid:_apOrig, _qtdApres:_qOrig, obs:origem+' · sem estoque próprio'}]});
+    }
+    var _foraEst = function(){ return _sdForaDoEstoquePeloCadastro({prodId:_prodIdOrig, nome:_itOrig.nome, unidade:_itOrig.unid}); };
     var nc = nomeDaColeta(it.nome);
     var nomeOrig = it.nome;
     if(nc.mudou){ it = Object.assign({}, it, {nome:nc.nome}); prodId = null; }
     var sd = _sdSetorDoItem(produtos, it.nome, prodId, contSetor);
+    if(sd.erro && _foraEst()){ semEstoqueReg(); return; }
     if(sd.erro){ avisos.push({ts:tsOrig, data:dataIso, origem:origem, rotulo:rotulo, nome:it.nome, qtd:it.qtd, unid:it.unid, motivo:sd.erro}); return; }
     var alvo = unidAlvo(sd.setor, it.nome, it.unid);
     var f = _sdFator(alvo, it.unid);
     if(f === null) f = _sdFatorCadastro(it.nome, alvo, it.unid);
     var q = Number(it.qtd)||0;
+    if(f === null && _foraEst()){ semEstoqueReg(); return; } // apresentação só de venda, não convertível: sem estoque próprio (cadastro)
     if(f === null){ avisos.push({ts:tsOrig, data:dataIso, origem:origem, rotulo:rotulo, nome:it.nome, qtd:q, unid:it.unid, motivo:'unidade "'+(it.unid||'')+'" não convertível para "'+alvo+'"'}); return; }
     var detOrig = (nc.mudou || f!==1) ? ' ('+(nc.mudou ? nomeOrig+' · ' : '')+q+' '+(it.unid||'')+')' : '';
     saida.push({data:dataIso, ts:ts, coletor:rotulo, _virtual:origem, _tsOrigem:tsOrig,
       itens:[{setor:sd.setor, nome:it.nome, qtd:Math.round(q*f*1000)/1000, unid:alvo, tipo:'Saida',
-              obs: origem+detOrig}]});
+              obs: origem+detOrig, _apresUnid:_apOrig, _qtdApres:q}]});
   }
   // Perdas → saída no setor do item
   (histColetas||[]).forEach(function(r){ (r.itens||[]).forEach(function(it){
@@ -20391,6 +20561,7 @@ function _histComSaidas(histColetas, pedidos, produtos){
     ajustes.push(aj);
   });
   _sdUltimosAvisos = avisos;
+  _sdSaidasSemEstoque = semEstoque;
   return todos.concat(ajustes);
 }
 /* Aviso (no topo do histórico) das saídas que não puderam ser aplicadas */
@@ -22715,7 +22886,29 @@ function _apresDoRegistro(it){
       || vig.find(function(x){ return (x._unidAnteriores||[]).some(function(o){ return _slugApres(o)===u; }); })
       || _apresPorQualificador(prod, vig, (it.nome||it.col2||'')+' '+_unidGravada(it))
       || _apresPorEmbalagem(prod, vig, _unidGravada(it))
+      || _apresPorUnidade(vig, _unidGravada(it))
       || null;
+}
+/* Apresentação = EMBALAGEM + UNIDADE (dois campos do cadastro). Um registro
+   que traz só a unidade ("unid", "Unid.", "Kg") é da apresentação cuja
+   UNIDADE é essa — quando só UMA apresentação vigente do produto tem essa
+   unidade (ex.: Côco Seco: "Unid." → Descascado · Unid.; "Kg" → Ralado · Kg). */
+function _unidCanon(u){
+  var t = _sdNorm(u||'').replace(/[^a-z@]/g,'');
+  if(/^(u|un|und|unid|unids|unida|unidade|unidades)$/.test(t)) return 'unid';
+  if(/^(kg|kgs|kilo|kilos|quilo|quilos)$/.test(t)) return 'kg';
+  if(/^(cx|caixa|caixas)$/.test(t)) return 'caixa';
+  if(/^(sc|saco|sacos)$/.test(t)) return 'saco';
+  if(/^(l|lt|litro|litros)$/.test(t)) return 'litro';
+  if(/^(arroba|arrobas|@)$/.test(t)) return 'arroba';
+  return t;
+}
+function _apresPorUnidade(vig, unid){
+  var cu = _unidCanon(unid); if(!cu) return null;
+  // só quando o registro traz APENAS a unidade (nenhuma palavra de embalagem)
+  if(_sdNorm(unid||'').replace(/[^a-z@ ]/g,' ').trim().split(/\s+/).length > 1) return null;
+  var c = vig.filter(function(a){ return _unidCanon(a.um || String(a.unid||'').split(' ').slice(-1)[0]) === cu; });
+  return c.length===1 ? c[0] : null;
 }
 /* "Galinha Viva · unid", "Frango Abatido · Unid." — o próprio documento diz
    qual é a apresentação: o qualificador (viva/vivo, abatida/abatido) no nome
